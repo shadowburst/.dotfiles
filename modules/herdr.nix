@@ -159,9 +159,9 @@ in
             "alt-q" = "pane.close";
             "alt-v" = "pane.split:right";
             "alt-s" = "pane.split:down";
-            "alt-r" = "sidebar-switch.changes";
+            "alt-g" = "sidebar-switch.changes";
             "alt-w" = "mod.open:worktrees";
-            "alt-o" = "mod.open:history";
+            "alt-r" = "mod.open:history";
 
             # The inbox layout: Spaces or Inbox in the sidebar, and settle the agent in view.
             "alt-i" = "sidebar-switch.sidebar";

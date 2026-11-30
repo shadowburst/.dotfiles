@@ -5,10 +5,13 @@ Code's transcripts. Leaves out sub-agents, automation runs, hc child agents (the
 tells them to report with hc), sessions without a prompt, sessions whose folder is gone or under
 /tmp, and the ids given after the limit.
 
-Prints a JSON list, newest first:
-  {agent, id, title, folder, updated (ms), live (the hc terminal showing it, or null)}
+Prints JSON: {here, sessions}. `sessions` is a list, newest first:
+  {agent, id, title, folder, updated (ms), live (the hc terminal showing it, or null), repo, tree, branch}
+`repo` is the main checkout of the folder's git repository and `tree` its worktree (both the
+folder itself outside git); `branch` is the worktree's branch, or "". `here` is the same
+{repo, tree, branch} for the HERE folder (the dialog's caller), or null when HERE is "".
 
-Usage: python3 -I sessions.py LIMIT [HIDDEN_ID...]
+Usage: python3 -I sessions.py LIMIT HERE [HIDDEN_ID...]
 """
 
 import glob
@@ -178,9 +181,29 @@ def live():
     return found, guesses
 
 
+def place(folder, known={}):
+    """{repo, tree, branch} of a folder: its git main checkout, worktree and branch."""
+    if folder not in known:
+        found = {"repo": folder, "tree": folder, "branch": ""}
+        try:
+            result = subprocess.run(
+                ["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--abbrev-ref", "HEAD"],
+                capture_output=True, text=True, timeout=5,
+            )
+            out = result.stdout.splitlines()
+            if len(out) >= 2:  # a repository without commits has no HEAD line
+                common, tree = out[0], out[1]
+                branch = out[2] if len(out) > 2 and out[2] != "HEAD" else ""
+                found = {"repo": re.sub(r"/\.git/?$", "", common), "tree": tree, "branch": branch}
+        except (OSError, subprocess.SubprocessError):
+            pass
+        known[folder] = found
+    return known[folder]
+
+
 def main():
-    limit = int(sys.argv[1])
-    hidden = set(sys.argv[2:]) | automation_sessions()
+    limit, here = int(sys.argv[1]), sys.argv[2]
+    hidden = set(sys.argv[3:]) | automation_sessions()
     pool = limit * 3 + len(hidden)
     # A session opens again in its folder: one that is gone (a removed worktree) or a test run's
     # scratch folder has nothing to come back to.
@@ -206,7 +229,9 @@ def main():
         matches.sort(key=lambda s: s["folder"] != folder)
         if matches:
             matches[0]["live"] = address
-    json.dump(sessions, sys.stdout)
+    for s in sessions:
+        s.update(place(s["folder"]))
+    json.dump({"here": place(here) if os.path.isdir(here) else None, "sessions": sessions}, sys.stdout)
 
 
 main()

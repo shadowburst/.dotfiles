@@ -4,12 +4,15 @@
 // space that shows its folder, else in a new space.
 // A dialog. Key command: "mod.open:history" (toggles). Type to filter, ↑/↓ and Enter to open,
 // ctrl+d to hide a session, ctrl+r to read again, Esc to close.
+// A scope shows only the sessions of one worktree, of one repository (all its worktrees), or all.
+// It starts on the worktree of the focused terminal; Tab / Shift+Tab widen and narrow it, and
+// Alt+↓ or a click on it lists every repository and worktree.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { agents, appHome, closeOverlay, exec, home, panes, props, run, setShared, shared, spaces, theme } from "herdr";
+import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
+import { agents, appHome, closeOverlay, exec, focused, home, panes, props, run, setShared, shared, spaces, theme } from "herdr";
 
-const LIMIT = 50;
+const LIMIT = 200; // the scope filters these, so read more than one screen
 const HIDDEN = "history.hidden"; // shared: the session ids hidden with ctrl+d or ×, newest last
 const KEEP_HIDDEN = 500;
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -40,6 +43,24 @@ function group(ms, now) {
 }
 
 const short = (folder) => (folder ?? "").replace(home(), "~");
+const base = (folder) => (folder ?? "").split("/").filter(Boolean).pop() ?? "";
+const repoName = (repo) => base(repo).replace(/\.git$/, "");
+
+// A scope: "all", "repo:<main checkout>" or "tree:<worktree>" (sessions.py gives each session both).
+function inScope(s, scope) {
+  if (!scope || scope === "all") return true;
+  return scope.startsWith("repo:") ? s.repo === scope.slice(5) : s.tree === scope.slice(5);
+}
+
+// The local folder of the focused terminal, else of the shown space; "" on another machine.
+function callerFolder() {
+  const f = focused();
+  const sp = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active);
+  if (sp?.machine) return "";
+  if (f?.cwd) return f.cwd;
+  const tabs = new Set((sp?.tabs ?? []).map((t) => t.id));
+  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || sp?.folder || "";
+}
 
 // The command that continues a session, in its own folder.
 function argv(s) {
@@ -67,8 +88,15 @@ export default class History extends View {
     this.at = 0;
     this.hover = null;
     this.now = Date.now();
+    this.folder = callerFolder();
+    this.here = null; // {repo, tree, branch} of this.folder, from sessions.py
+    this.scope = null; // set on the first read: the caller's worktree
+    this.scopesOpen = false;
+    this.scopeAt = 0;
+    this.scopeOver = false;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
+    this.scopeScroll = ScrollHandle.new();
     this.input = InputState.new({ placeholder: "Filter by title or folder" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
@@ -76,7 +104,17 @@ export default class History extends View {
       this.scroll.scroll_to_item(0);
       cx.notify();
     });
-    this.input.on("submit", () => this.open(this.rows()[this.at]));
+    this.input.on("submit", (_e, cx) => {
+      if (this.scopesOpen) return this.pickScope(this.scopes()[this.scopeAt]?.key, cx);
+      this.open(this.rows()[this.at]);
+    });
+    // The text field keeps Tab and Escape for itself; these win inside this dialog.
+    cx.bind_keys(["History", "History > Input"].flatMap((context) => [
+      { keystroke: "tab", action: "history_wider", context },
+      { keystroke: "shift-tab", action: "history_narrower", context },
+      { keystroke: "alt-down", action: "history_scopes", context },
+      { keystroke: "escape", action: "history_escape", context },
+    ]));
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.refresh(cx);
@@ -88,9 +126,12 @@ export default class History extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python3", ["-I", `${appHome()}/mods/history/sessions.py`, String(LIMIT), ...(shared(HIDDEN) ?? [])], { timeout: 30_000 });
+        const r = await exec("python3", ["-I", `${appHome()}/mods/history/sessions.py`, String(LIMIT), this.folder, ...(shared(HIDDEN) ?? [])], { timeout: 30_000 });
         if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").at(-1) || `sessions.py exited ${r.code}`);
-        this.sessions = JSON.parse(r.stdout);
+        const { here, sessions } = JSON.parse(r.stdout);
+        this.sessions = sessions;
+        this.here = here;
+        this.scope ??= this.levels()[0];
         this.error = "";
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
@@ -105,10 +146,90 @@ export default class History extends View {
     closeOverlay(props().overlay);
   }
 
+  visible() {
+    const hidden = new Set(shared(HIDDEN) ?? []);
+    return (this.sessions ?? []).filter((s) => !hidden.has(s.id));
+  }
+
   rows() {
     const f = this.filter.trim().toLowerCase();
-    const hidden = new Set(shared(HIDDEN) ?? []);
-    return (this.sessions ?? []).filter((s) => !hidden.has(s.id) && (!f || `${s.title} ${short(s.folder)}`.toLowerCase().includes(f)));
+    return this.visible().filter((s) => inScope(s, this.scope) && (!f || `${s.title} ${short(s.folder)}`.toLowerCase().includes(f)));
+  }
+
+  // Every scope: all, then each repository (the caller's first, then the newest) with its worktrees.
+  // A repository with one checkout and no worktree is one row.
+  scopes() {
+    const visible = this.visible();
+    const repos = new Map(); // repo -> Map(tree -> {branch, count})
+    const add = (p, n) => {
+      if (!repos.has(p.repo)) repos.set(p.repo, new Map());
+      const trees = repos.get(p.repo);
+      const tree = trees.get(p.tree) ?? { branch: p.branch, count: 0 };
+      tree.count += n;
+      trees.set(p.tree, tree);
+    };
+    if (this.here) add(this.here, 0);
+    for (const s of visible) add(s, 1);
+    const out = [{ key: "all", label: "All folders", title: "All folders", hint: "", count: visible.length, icon: "layers" }];
+    for (const [repo, trees] of repos) {
+      const name = repoName(repo);
+      if (trees.size === 1 && trees.has(repo)) {
+        const { branch, count } = trees.get(repo);
+        out.push({ key: `tree:${repo}`, label: name, title: name, hint: branch, tip: short(repo), count, icon: "folder" });
+        continue;
+      }
+      const total = [...trees.values()].reduce((sum, t) => sum + t.count, 0);
+      out.push({ key: `repo:${repo}`, label: name, title: `${name} · all worktrees`, hint: "all worktrees", tip: short(repo), count: total, icon: "folder" });
+      for (const [tree, { branch, count }] of trees) {
+        const label = branch || base(tree);
+        out.push({ key: `tree:${tree}`, label, title: `${name} › ${label}`, hint: "", tip: short(tree), count, icon: "git-branch", nested: true });
+      }
+    }
+    return out;
+  }
+
+  // What Tab steps through: the caller's worktree, its repository, then all.
+  levels() {
+    if (!this.here) return ["all"];
+    const { repo, tree } = this.here;
+    const others = repo !== tree || this.visible().some((s) => s.repo === repo && s.tree !== tree);
+    return [`tree:${tree}`, ...(others ? [`repo:${repo}`] : []), "all"];
+  }
+
+  setScope(scope, cx) {
+    this.scope = scope;
+    this.at = 0;
+    this.scroll.scroll_to_item(0);
+    cx.notify();
+  }
+
+  // Tab: one level wider (by: 1) or narrower (by: -1); from a scope picked in the list, the first.
+  stepScope(by, cx) {
+    if (this.scopesOpen) return;
+    const levels = this.levels();
+    const i = levels.indexOf(this.scope);
+    this.setScope(i < 0 ? levels[0] : levels[(i + by + levels.length) % levels.length], cx);
+  }
+
+  showScopes(open, cx) {
+    this.scopesOpen = open;
+    if (open) {
+      this.scopeAt = Math.max(0, this.scopes().findIndex((o) => o.key === this.scope));
+      this.scopeScroll.scroll_to_item(this.scopeAt);
+    }
+    this.input.focus();
+    cx.notify();
+  }
+
+  pickScope(scope, cx) {
+    this.scopesOpen = false;
+    if (scope) this.setScope(scope, cx);
+    cx.notify();
+  }
+
+  escape(cx) {
+    if (this.scopesOpen) this.showScopes(false, cx);
+    else this.close();
   }
 
   open(s) {
@@ -132,6 +253,38 @@ export default class History extends View {
     return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(6)
       .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .role("button").accessibility_label(tip).tooltip(tip).on_click(action).child(icon);
+  }
+
+  // The scope button in the filter bar, and its list of every scope.
+  scopeView(t) {
+    const options = this.scopes();
+    const current = options.find((o) => o.key === this.scope) ?? options[0];
+    const trigger = h_flex().id("history-scope").flex_none().max_w(320).h(26).px(8).gap(6).items_center().rounded(5)
+      .cursor_pointer().bg(this.scopesOpen ? t.selected : alpha(t.foreground, 0.06)).hover((s) => s.bg(t.hover))
+      .role("button").accessibility_label(`Scope: ${current.title}`)
+      .tooltip(`Scope: ${current.tip ?? current.title} (Tab, Alt+↓)`)
+      .on_hover((hovered) => { this.scopeOver = hovered; })
+      .on_click((_e, cx) => this.showScopes(!this.scopesOpen, cx))
+      .child(svg(ICON(current.icon)).size(13).flex_none().text_color(this.scope === "all" ? t.dim : t.accent))
+      .child(div().min_w(0).truncate().text_size(12).text_color(t.foreground).child(current.title))
+      .child(svg(ICON("chevron-down")).size(13).flex_none().text_color(t.muted));
+    const list = v_flex().id("history-scopes").w(380).max_h(360).mt(6).p(4).rounded(8).overflow_y_scrollbar()
+      .track_scroll(this.scopeScroll).bg(t.popover).border(1).border_color(t.border).shadow_lg()
+      .role("list_box").accessibility_label("Scopes")
+      .on_mouse_down_out((_e, cx) => { if (!this.scopeOver) this.showScopes(false, cx); })
+      .children(options.map((o, i) => h_flex().id(`scope-${i}`).flex_none().h(30).pl(o.nested ? 28 : 8).pr(8).gap(8).items_center()
+        .rounded(5).cursor_pointer().role("list_box_option").aria_selected(o.key === this.scope)
+        .accessibility_label(`${o.title}; ${o.count} sessions`)
+        .when(i === this.scopeAt, (el) => el.bg(t.selected).aria_active_descendant())
+        .when(i !== this.scopeAt, (el) => el.hover((s) => s.bg(t.hover)))
+        .when(Boolean(o.tip), (el) => el.tooltip(o.tip))
+        .on_click((_e, cx) => this.pickScope(o.key, cx))
+        .child(svg(ICON(o.icon)).size(13).flex_none().text_color(o.key === this.scope ? t.accent : t.dim))
+        .child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).when(!o.nested, (el) => el.font_medium()).child(o.label))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(o.hint))
+        .when(o.key === this.scope, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.accent)))
+        .child(div().flex_none().min_w(20).text_right().text_size(11).text_color(t.dim).child(String(o.count)))));
+    return Popup.new("history-scope-popup", trigger).anchor("top_right").when(this.scopesOpen, (el) => el.content(list));
   }
 
   kbd(text, t) {
@@ -188,7 +341,13 @@ export default class History extends View {
       ? div().text_color(t.blocked).child(this.error)
       : !this.sessions
         ? h_flex().gap(8).items_center().text_color(t.muted).child(svg(ICON("spinner")).size(14).spin(900)).child("Reading sessions…")
-        : div().text_color(t.dim).child(this.sessions.length ? "No session matches." : "No sessions yet.");
+        : !this.sessions.length
+          ? div().text_color(t.dim).child("No sessions yet.")
+          : this.scope && this.scope !== "all" && !this.filter.trim()
+            ? v_flex().items_center().gap(6).text_color(t.dim)
+              .child(`No session in ${this.scopes().find((o) => o.key === this.scope)?.title ?? "this folder"}.`)
+              .child(h_flex().gap(6).items_center().child(this.kbd("Tab", t)).child("widen the scope"))
+            : div().text_color(t.dim).child("No session matches.");
     // Only the arrows bring the selection into view, so the wheel can scroll freely.
     if (this.reveal) this.scroll.scroll_to_item(this.atItem);
     this.reveal = false;
@@ -198,11 +357,22 @@ export default class History extends View {
       this.reveal = true;
       cx.notify();
     };
+    const scopeStep = (by, cx) => {
+      const n = this.scopes().length;
+      this.scopeAt = (this.scopeAt + by + n) % n;
+      this.scopeScroll.scroll_to_item(this.scopeAt);
+      cx.notify();
+    };
     return v_flex().id("history").size_full().bg(t.popover).text_color(t.foreground).text_size(13)
+      .key_context("History")
       .track_focus(this.handle)
+      .on_action("history_wider", (_e, cx) => this.stepScope(1, cx))
+      .on_action("history_narrower", (_e, cx) => this.stepScope(-1, cx))
+      .on_action("history_scopes", (_e, cx) => this.showScopes(!this.scopesOpen, cx))
+      .on_action("history_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => {
         const k = e.key;
-        if (k === "escape") this.close();
+        if (this.scopesOpen && (k === "down" || k === "up")) scopeStep(k === "down" ? 1 : -1, cx);
         else if (k === "down") step(1, cx);
         else if (k === "up") step(-1, cx);
         else if (k === "d" && e.modifiers.control) this.hide(rows[this.at]);
@@ -219,9 +389,10 @@ export default class History extends View {
         .child(this.iconButton("history-refresh", this.loading ? refreshIcon.spin(900) : refreshIcon, "Read again (Ctrl+R)", (_e, cx) => this.refresh(cx)))
         .child(this.iconButton("history-close", div().text_size(11).text_color(t.dim).child("Esc"), "Close (Esc)", () => this.close())))
       .child(v_flex().flex_1().min_h(0).px(20).pt(16).gap(10)
-        .child(h_flex().flex_none().h(34).px(10).gap(8).items_center().rounded(8).border(1).border_color(t.accent).bg(t.background)
+        .child(h_flex().flex_none().h(34).pl(10).pr(3).gap(8).items_center().rounded(8).border(1).border_color(t.accent).bg(t.background)
           .child(svg(ICON("search")).size(14).text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h(30).text_color(t.foreground)))
+          .child(Input.new(this.input).flex_1().h(30).text_color(t.foreground))
+          .child(this.scopeView(t)))
         .child(rows.length
           ? v_flex().id("history-list").flex_1().min_h(0).pb(12).overflow_y_scrollbar().track_scroll(this.scroll)
             .role("list_box").accessibility_label("Agent sessions").children(items)
@@ -229,6 +400,7 @@ export default class History extends View {
       .child(h_flex().flex_none().h(40).px(20).gap(14).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim)
         .child(h_flex().gap(6).items_center().child(this.kbd("↑↓", t)).child("select"))
         .child(h_flex().gap(6).items_center().child(this.kbd("↵", t)).child("open"))
+        .child(h_flex().gap(6).items_center().child(this.kbd("Tab", t)).child("scope"))
         .child(h_flex().gap(6).items_center().child(this.kbd("Ctrl D", t)).child("hide"))
         .child(div().flex_1())
         .when(Boolean(this.error) && rows.length > 0, (el) => el.child(div().truncate().text_color(t.blocked).child(this.error))));
