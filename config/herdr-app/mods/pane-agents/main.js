@@ -103,7 +103,7 @@ export default class PaneAgents extends View {
       .child(h_flex().id(`pa-kids-${pane}`).flex_1().min_w(0).gap(4).items_center().overflow_x_scrollbar()
         .children(kids.map((k) => this.tab(t, `pa-kid-${pane}-${k.key}`, on === k.key, pane, k.key)
           .border(1).border_color(k.status === "blocked" ? t.blocked : t.background)
-          .accessibility_label(`Sub-agent ${k.name}, ${WORD[k.status] ?? k.status}`).tooltip(`${k.name} · ${k.tag} · ${WORD[k.status] ?? k.status}`)
+          .accessibility_label(`Sub-agent ${k.name}, ${WORD[k.status] ?? k.status}`).tooltip(`${k.name} · ${k.kind} · ${k.tag} · ${WORD[k.status] ?? k.status}`)
           .child(this.dot(t, k.status)).child(div().max_w(180).truncate().child(k.name))
           .child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.dim).child(k.tag)))));
   }

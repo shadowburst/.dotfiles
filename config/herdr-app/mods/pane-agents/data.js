@@ -34,6 +34,23 @@ const addressOf = (key) => (isSession(key)
   ? viewers().find((t) => t.labels[VIEWER] === key)
   : terminals().find((t) => live(t) && t.address === key))?.address ?? null;
 
+// "model · effort" for a badge; "default" is no effort of its own.
+export const runsOn = (model, effort) => [model, effort !== "default" && effort].filter(Boolean).join(" · ") || null;
+
+// A helper's model and effort, from the flags it was started with
+// (claude --model/--effort, codex -m/-c model_reasoning_effort=, opencode --variant).
+export function modelOf(argv = []) {
+  let model = null, effort = null;
+  argv.forEach((arg, i) => {
+    const [flag, inline] = arg.split(/=(.*)/s);
+    const value = inline ?? argv[i + 1];
+    if (["--model", "-m"].includes(flag)) model = value?.split("/").pop();
+    else if (["--effort", "--reasoning-effort", "--variant"].includes(flag)) effort = value;
+    else if (["-c", "--config"].includes(arg)) effort = argv[i + 1]?.match(/^model_reasoning_effort=["']?(\w+)/)?.[1] ?? effort;
+  });
+  return runsOn(model, effort);
+}
+
 // One pane's sub-agents: those its agent started, and those these started; the most urgent first.
 // One with a pane of its own is on screen already.
 export function subAgents(pane) {
@@ -52,8 +69,8 @@ export function subAgents(pane) {
   };
   const helpers = all
     .filter((t) => live(t) && t.parent && !placed.has(t.address) && !t.labels?.[VIEWER] && (t.status != null || t.program?.agent) && under(t.parent))
-    .map((t) => ({ key: t.address, name: t.name || t.template || t.program?.name || t.address, tag: "hc", status: t.status === "error" ? "blocked" : t.status ?? "idle" }));
-  const sessions = children().filter((c) => under(c.terminal)).map((c) => ({ key: c.id, name: c.name, tag: c.agent ?? "OpenCode", status: c.status }));
+    .map((t) => ({ key: t.address, name: t.name || t.template || t.program?.name || t.address, kind: "hc", tag: modelOf(t.argv) ?? t.program?.name ?? "hc", status: t.status === "error" ? "blocked" : t.status ?? "idle" }));
+  const sessions = children().filter((c) => under(c.terminal)).map((c) => ({ key: c.id, name: c.name, kind: c.agent ?? "OpenCode", tag: c.model ?? c.agent ?? "OpenCode", status: c.status }));
   return [...helpers, ...sessions].sort((x, y) => (RANK[x.status] ?? 4) - (RANK[y.status] ?? 4) || x.name.localeCompare(y.name));
 }
 
@@ -74,7 +91,7 @@ export function childSessions(sessions, active, waiting, all, keep, now) {
     // The terminal's own record names its session; an idle one has only the title.
     const owner = agents.find((t) => t.records?.[top.id]) ?? agents.find((t) => t.report?.title === top.title);
     if (!owner) return [];
-    return [{ id: s.id, name: s.title, agent: s.agent, status: waiting.has(s.id) ? "blocked" : running ? "working" : "done", terminal: owner.address, dir: s.location?.directory ?? null }];
+    return [{ id: s.id, name: s.title, agent: s.agent, model: runsOn(s.model?.id, s.model?.variant), status: waiting.has(s.id) ? "blocked" : running ? "working" : "done", terminal: owner.address, dir: s.location?.directory ?? null }];
   });
 }
 

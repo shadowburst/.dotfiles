@@ -33,7 +33,14 @@ const herdr = new vm.SyntheticModule(["exec", "focused", "hc", "panes", "run", "
 const data = new vm.SourceTextModule(await readFile(new URL("../mods/pane-agents/data.js", import.meta.url), "utf8"), { context });
 await data.link(() => herdr);
 await data.evaluate();
-const { subAgents, childSessions, show, shown, tidy, restore, focus: focusPane, reconcile } = data.namespace;
+const { subAgents, childSessions, show, shown, tidy, restore, focus: focusPane, reconcile, modelOf } = data.namespace;
+
+// The badge: a helper's model and effort from its flags; nothing when it gave none.
+assert.equal(modelOf(["claude", "--model", "opus", "--effort", "high", "task"]), "opus · high");
+assert.equal(modelOf(["codex", "-m", "gpt-5", "-c", "model_reasoning_effort=\"low\""]), "gpt-5 · low");
+assert.equal(modelOf(["opencode", "--model=anthropic/sonnet", "--variant", "default"]), "sonnet");
+assert.equal(modelOf(["claude", "do the thing"]), null);
+assert.equal(modelOf(undefined), null);
 
 const term = (address, o = {}) => ({ address, state: "live", parent: null, labels: {}, program: { key: "codex", agent: true }, status: "working", ...o });
 const reset = () => {
@@ -57,6 +64,8 @@ const reset = () => {
 reset();
 assert.deepEqual(plain(subAgents("p1")).map((k) => [k.name, k.status]), [["child", "blocked"], ["nested", "blocked"], ["worker", "working"], ["through-shell", "done"]]);
 assert.deepEqual(plain(subAgents("p2")).map((k) => k.name), ["of-kept"]);
+all = all.map((t) => (t.address === "t2" ? { ...t, argv: ["claude", "--model", "opus", "--effort", "max"] } : t));
+assert.deepEqual(plain(subAgents("p1")).map((k) => k.tag), ["explore", "hc", "opus · max", "hc"]);
 assert.deepEqual(plain(subAgents("gone")), []);
 
 // OpenCode children: by the terminal's session record, else its title; grandchildren go to the same terminal.
@@ -71,6 +80,10 @@ assert.deepEqual(children([oc("t1", { report: { title: "Lead" } }), oc("t9", { r
 assert.deepEqual(children([oc("v1", { report: { title: "Lead" }, labels: { "pane-agents.session": "ses_kid" } })]), [], "A viewer reports its parent's session: it owns nothing");
 assert.deepEqual(children([oc("box/t1", { report: { title: "Lead" } })]), [], "The local service knows nothing of another machine's sessions");
 assert.deepEqual(children([oc("t1", { report: { title: "Lead" } })], ["ses_old"]).at(-1), ["ses_old", "done", "t1"], "One that is shown stays listed");
+const models = (model) => plain(childSessions([sessions[0], ses("ses_m", { parentID: "ses_root", model })], { ses_m: {} }, new Set(), [oc("t1", { report: { title: "Lead" } })], [], now))[0].model;
+assert.equal(models({ id: "opus", variant: "high" }), "opus · high");
+assert.equal(models({ id: "gpt-6.2-sol", variant: "default" }), "gpt-6.2-sol");
+assert.equal(models(undefined), null);
 
 // A helper is shown in its own terminal and never ended.
 reset();
