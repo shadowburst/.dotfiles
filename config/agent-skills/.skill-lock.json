@@ -180,6 +180,16 @@
       "pluginName": "clickup-cli",
       "installedAt": "2026-11-25T11:47:23.791Z",
       "updatedAt": "2026-11-25T11:47:23.791Z"
+    },
+    "tuicr": {
+      "source": "agavra/tuicr",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/agavra/tuicr.git",
+      "commit": "2384ef3949827016ff70eb6e150761d9b3a3dd61",
+      "skillPath": "skills/tuicr/SKILL.md",
+      "skillFolderHash": "db52cd63cc78848184fa5ed2adb19d3be6a34d0e",
+      "installedAt": "2026-12-01T07:49:16.733Z",
+      "updatedAt": "2026-12-01T07:49:16.733Z"
     }
   },
   "dismissed": {

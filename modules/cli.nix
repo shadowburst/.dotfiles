@@ -27,6 +27,7 @@ _: {
         tldr
         trash-cli
         tree
+        tuicr
         wget
         unzip
         xdg-utils
