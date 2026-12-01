@@ -237,10 +237,9 @@ export default class History extends View {
     this.close();
     // A live one: its tab if Herdr shows it, else a peek over the tab.
     if (s.live) return run(agents().some((a) => a.address === s.live) ? "agent.focus" : "terminal.peek", { terminal: s.live });
-    const name = s.title.length > 40 ? `${s.title.slice(0, 39)}…` : s.title;
     const space = spaceOf(s.folder);
-    if (space) run("tab.new", { space: space.id, folder: s.folder, name, argv: argv(s) });
-    else run("space.new", { folder: s.folder, tab: name, argv: argv(s), machine: "" });
+    if (space) run("tab.new", { space: space.id, folder: s.folder, argv: argv(s) });
+    else run("space.new", { folder: s.folder, argv: argv(s), machine: "" });
   }
 
   hide(s) {
