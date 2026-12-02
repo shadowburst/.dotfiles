@@ -144,7 +144,7 @@ export default class Worktrees extends View {
     this.workspace = props()?.space ?? focused()?.space ?? spaces().find((s) => s.active)?.id;
     this.machine = spaces().find((s) => s.id === this.workspace)?.machine ?? null;
     // OpenCode's providers and models: the last list at once, then the service's.
-    this.opencode = store(this.modelCacheKey(), null);
+    this.opencode = this.cachedModels();
     this.opencodeError = "";
     this.listScroll = VirtualListScrollHandle.new();
     this.previewScroll = VirtualListScrollHandle.new();
@@ -297,6 +297,12 @@ export default class Worktrees extends View {
 
   modelCacheKey() {
     return this.machine ? `opencode-models:${this.machine}` : "opencode-models";
+  }
+
+  // An empty list is not a list: older builds cached one from a service that was starting.
+  cachedModels() {
+    const list = store(this.modelCacheKey(), null);
+    return list?.length ? list : null;
   }
 
   refreshOpencode(cx) {
@@ -885,7 +891,7 @@ export default class Worktrees extends View {
         const list = cachedStatus(repo, fast);
         this.repo = repo;
         this.machine = machine;
-        this.opencode = store(this.modelCacheKey(), null);
+        this.opencode = this.cachedModels();
         this.opencodeError = "";
         this.names = names;
         this.workspace = value;

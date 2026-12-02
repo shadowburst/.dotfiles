@@ -147,12 +147,22 @@ async function opencodeApi(path) {
 }
 
 // OpenCode's chat models: [{ provider, group, model, label, efforts }].
+// A service that just started lists no models, then adds each provider as it loads
+// (about a second): ask again until every wanted provider is there. Never an empty list.
 export async function loadOpencodeModels(providers) {
-  const [models, known] = await Promise.all([opencodeApi("/api/model"), opencodeApi("/api/provider")]);
-  const names = Object.fromEntries(known.map((p) => [p.id, p.name]));
-  const ids = providers.length ? providers : [...new Set(models.map((m) => m.providerID))];
-  return ids.flatMap((id) => models
-    .filter((m) => m.providerID === id && m.type !== "image" && m.enabled !== false && m.status !== "deprecated")
-    .map((m) => ({ provider: id, group: names[id] ?? id, model: m.id, label: m.name || m.id,
-      efforts: (m.variants ?? []).map((v) => (typeof v === "string" ? v : v.id)) })));
+  for (let tries = 1; ; tries++) {
+    const [models, known] = await Promise.all([opencodeApi("/api/model"), opencodeApi("/api/provider")]);
+    const names = Object.fromEntries(known.map((p) => [p.id, p.name]));
+    const ids = providers.length ? providers : [...new Set(models.map((m) => m.providerID))];
+    const out = ids.flatMap((id) => models
+      .filter((m) => m.providerID === id && m.type !== "image" && m.enabled !== false && m.status !== "deprecated")
+      .map((m) => ({ provider: id, group: names[id] ?? id, model: m.id, label: m.name || m.id,
+        efforts: (m.variants ?? []).map((v) => (typeof v === "string" ? v : v.id)) })));
+    const ready = out.length > 0 && (!providers.length || providers.every((id) => out.some((m) => m.provider === id)));
+    if (ready || tries >= 10) {
+      if (!out.length) throw new Error("OpenCode lists no models yet. Open the form again in a moment.");
+      return out;
+    }
+    await exec("sleep", ["0.5"]);
+  }
 }

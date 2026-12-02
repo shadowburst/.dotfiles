@@ -22,6 +22,7 @@ const closedOverlays = [];
 const watched = [];
 const ranTasks = {};
 let watchCode = 0;
+let opencodeLists = []; // OpenCode's /api/model answers in turn; the last one stays
 let draftWrites = 0;
 const context = vm.createContext({ console, localStorage: { getItem() { return null; }, setItem(key) { if (key === "draft") draftWrites++; }, removeItem() {} } });
 const module = (values) => new vm.SyntheticModule(Object.keys(values), function () {
@@ -107,7 +108,9 @@ const herdr = module({
     if (command === "python3") return { code: 1, stdout: "", stderr: "no fetch yet" };
     if (command === "rm") return { code: 0, stdout: "", stderr: "" };
     if (command === "tail") return { code: 0, stdout: "Saved setup output", stderr: "" };
-    if (command === "sh") return { code: 0, stdout: args.includes("/api/model") || args.includes("/api/provider") ? '{"data":[]}' : "/home/test/.cache/herdr-worktrees/task-abc", stderr: "" };
+    if (command === "sleep") return { code: 0, stdout: "", stderr: "" };
+    if (command === "sh" && args.includes("/api/model")) return { code: 0, stdout: JSON.stringify({ data: opencodeLists.length > 1 ? opencodeLists.shift() : opencodeLists[0] ?? [] }), stderr: "" };
+    if (command === "sh") return { code: 0, stdout: args.includes("/api/provider") ? '{"data":[]}' : "/home/test/.cache/herdr-worktrees/task-abc", stderr: "" };
     if (command === "wt") return { code: 0, stdout: JSON.stringify({ repo: { default_branch: "develop" }, items: [{ branch: "develop", worktree: { path: cwd, main: true } }] }) };
     assert.equal(command, "git");
     if (cwd === "/not-a-repo") return { code: 1, stdout: "", stderr: "not a repository" };
@@ -349,7 +352,15 @@ const remoteRows = data.namespace.attach([{ path: "/repo", spaces: [], busy: fal
 assert(remoteRows[0].busy && remoteRows[0].spaces.includes("remote-same-path"));
 testAgents = [];
 execCalls.length = 0;
-await data.namespace.loadOpencodeModels("/repo", [], "server");
+await assert.rejects(data.namespace.loadOpencodeModels("/repo", [], "server"), /no models yet/,
+  "A service that lists no models yet is an error, not an empty list to cache");
+assert(execCalls.some((c) => c.command === "sleep") && execCalls.every((c) => c.on === "server"), "Ask the remote service again, on its machine");
+const model = (providerID, id) => ({ providerID, id, name: id, type: "chat" });
+opencodeLists = [[], [model("a", "one")], [model("a", "one"), model("b", "two")]];
+const loaded = await data.namespace.loadOpencodeModels("/repo", ["a", "b"], "server");
+assert.deepEqual(loaded.map((p) => p.id), ["a", "b"], "Wait until every listed provider has loaded");
+opencodeLists = [];
+execCalls.length = 0;
 await creation.namespace.startCreation({ branch: "", base: "main", prompt: "Fix remote test", agent: "codex" }, { root: "/repo", machine: "server" }, { naming_command: ["/nix/store/local-only/bin/textgen"] });
 const namingTask = execCalls.find((c) => c.args.at(-1)?.includes?.("Fix remote test"));
 assert.equal(namingTask.on, "server");

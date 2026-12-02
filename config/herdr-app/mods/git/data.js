@@ -43,17 +43,27 @@ async function opencodeApi(cwd, path, on) {
 
 // OpenCode's chat models, by provider in the order of `providers` (all when empty):
 // [{ id, name, models: [{ id, name, variants }] }]. Its variants are the effort levels.
+// A service that just started lists no models, then adds each provider as it loads
+// (about a second): ask again until every wanted provider is there. Never an empty list.
 export async function loadOpencodeModels(cwd, providers, on) {
-  const [list, known] = await Promise.all([opencodeApi(cwd, "/api/model", on), opencodeApi(cwd, "/api/provider", on)]);
-  const names = Object.fromEntries(known.map((p) => [p.id, p.name]));
-  const ids = providers.length ? providers : [...new Set(list.map((m) => m.providerID))];
-  return ids.map((id) => ({
-    id,
-    name: names[id] ?? id,
-    models: list
-      .filter((m) => m.providerID === id && m.type !== "image" && m.enabled !== false && m.status !== "deprecated")
-      .map((m) => ({ id: m.id, name: m.name || m.id, variants: (m.variants ?? []).map((v) => (typeof v === "string" ? v : v.id)) })),
-  })).filter((p) => p.models.length);
+  for (let tries = 1; ; tries++) {
+    const [list, known] = await Promise.all([opencodeApi(cwd, "/api/model", on), opencodeApi(cwd, "/api/provider", on)]);
+    const names = Object.fromEntries(known.map((p) => [p.id, p.name]));
+    const ids = providers.length ? providers : [...new Set(list.map((m) => m.providerID))];
+    const out = ids.map((id) => ({
+      id,
+      name: names[id] ?? id,
+      models: list
+        .filter((m) => m.providerID === id && m.type !== "image" && m.enabled !== false && m.status !== "deprecated")
+        .map((m) => ({ id: m.id, name: m.name || m.id, variants: (m.variants ?? []).map((v) => (typeof v === "string" ? v : v.id)) })),
+    })).filter((p) => p.models.length);
+    const ready = out.length > 0 && (!providers.length || out.length === providers.length);
+    if (ready || tries >= 10) {
+      if (!out.length) throw new Error("OpenCode lists no models yet. Open the form again in a moment.");
+      return out;
+    }
+    await exec("sleep", ["0.5"], { on });
+  }
 }
 
 // The repository of a folder: its main checkout, name, and the current branch.
