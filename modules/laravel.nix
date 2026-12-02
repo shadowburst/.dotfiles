@@ -17,7 +17,14 @@
   flake.homeModules.laravel =
     { lib, pkgs, ... }:
     let
-      lerd = inputs.lerd.packages.${pkgs.stdenv.hostPlatform.system}.lerd;
+      # The upstream package ships no completions, and `lerd install` writes its fpath
+      # line to ~/.zshrc, which zsh skips because Home Manager sets ZDOTDIR.
+      lerd = inputs.lerd.packages.${pkgs.stdenv.hostPlatform.system}.lerd.overrideAttrs (old: {
+        nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.installShellFiles ];
+        postInstall = (old.postInstall or "") + ''
+          installShellCompletion --cmd lerd --zsh <($out/bin/lerd completion zsh)
+        '';
+      });
     in
     {
       home.packages = [
