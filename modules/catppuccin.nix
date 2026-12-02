@@ -28,13 +28,18 @@ in
         accent = "lavender";
 
         cache.enable = true;
-        grub.enable = true;
-        plymouth.enable = true;
         tty.enable = true;
       };
-
-      boot.plymouth.enable = true;
     };
+
+  flake.nixosModules.gui = {
+    catppuccin = {
+      grub.enable = true;
+      plymouth.enable = true;
+    };
+
+    boot.plymouth.enable = true;
+  };
 
   flake.homeModules.core =
     { ... }:
@@ -53,16 +58,10 @@ in
         bat.enable = true;
         btop.enable = true;
         cava.enable = true;
-        cursors.enable = true;
-        cursors.accent = "dark";
         delta.enable = true;
         fzf.enable = true;
         gh-dash.enable = true;
-        ghostty.enable = true;
-        hyprland.enable = true;
-        kitty.enable = true;
         lazygit.enable = true;
-        mpv.enable = true;
         nushell.enable = true;
         opencode.enable = true;
         starship.enable = true;
@@ -71,4 +70,13 @@ in
         zsh-syntax-highlighting.enable = true;
       };
     };
+
+  flake.homeModules.gui.catppuccin = {
+    cursors.enable = true;
+    cursors.accent = "dark";
+    ghostty.enable = true;
+    hyprland.enable = true;
+    kitty.enable = true;
+    mpv.enable = true;
+  };
 }

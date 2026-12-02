@@ -32,13 +32,18 @@
       };
     };
 
-  flake.homeModules.core =
+  flake.homeModules.core = {
+    stylix = {
+      enableReleaseChecks = false;
+      autoEnable = false;
+      polarity = "dark";
+    };
+  };
+
+  flake.homeModules.gui =
     { pkgs, ... }:
     {
       stylix = {
-        enableReleaseChecks = false;
-        autoEnable = false;
-        polarity = "dark";
         icons = {
           enable = true;
           package = pkgs.tela-circle-icon-theme;
