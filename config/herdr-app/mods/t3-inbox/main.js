@@ -75,6 +75,9 @@ export default class Inbox extends View {
     // An input can't be asked whether it has the keyboard.
     this.search.on("focus", () => { this.searching = true; });
     this.search.on("blur", () => { this.searching = false; });
+    // The search field keeps the letters: Ctrl-j/n and Ctrl-k/p move the space list, as ↓ and ↑ do.
+    cx.bind_keys([["ctrl-j", "down"], ["ctrl-n", "down"], ["ctrl-k", "up"], ["ctrl-p", "up"]]
+      .map(([keystroke, to]) => ({ keystroke, action: `t3_inbox_scope_${to}`, context: "InboxScope > Input" })));
     // Takes the keyboard while a row is lifted, so Esc can put it back.
     this.keys = cx.focus_handle();
     // "Working 9s" counts up only while such a card shows.

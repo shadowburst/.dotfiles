@@ -3,9 +3,11 @@
 // The copy with props.poll floats over the window and draws nothing: it starts the runs
 // that are due and notifies when they end. So the schedule needs the Herdr window, but
 // a started run lives in herdr-core until it ends (runner.py).
+// Keys: j/k or ↑/↓ move on the list and the runs, g/G or Home/End go to the ends, Enter opens,
+// Esc goes back a page (on the list, back to the pane). In a dropdown, Ctrl-j/n and Ctrl-k/p move too.
 
 import { View, div, svg } from "gpui-kit";
-import { Button, Switch, TextView, h_flex, v_flex } from "gpui-base";
+import { Button, ScrollHandle, Switch, TextView, h_flex, v_flex } from "gpui-base";
 import { focused, layout, nextCommand, notify, playSound, props, run, setShared, settings, shared, theme } from "herdr";
 import { describe, matches, parse, upcoming, when } from "./cron.js";
 import { HARNESSES, agentSignature, agentStatus, agentTerminal, agentTerminals, busyAgent, changeAutomations, deleteAutomation, liveRuns, loadAutomations, loadOutput, loadRuns, markSeen, openAgent, removeTerminal, start, stop, terminalKey, tilde } from "./data.js";
@@ -58,7 +60,22 @@ export default class Automations extends View {
     this.form = new Form(cx);
     cx.bind_keys([["tab", "auto_tab"], ["shift-tab", "auto_shift_tab"], ["escape", "auto_escape"], ["ctrl-enter", "auto_save"]]
       .flatMap(([keystroke, action]) => ["Automations", "Automations > Input"].map((context) => ({ keystroke, action, context })))
-      .concat(["up", "down", "enter"].map((keystroke) => ({ keystroke, action: `auto_${keystroke}`, context: "AutoChoice > Input" }))));
+      .concat(["up", "down", "enter"].map((keystroke) => ({ keystroke, action: `auto_${keystroke}`, context: "AutoChoice > Input" })))
+      // In a dropdown's text field, Ctrl-j/n and Ctrl-k/p move the list as ↓ and ↑ do.
+      .concat([["ctrl-j", "down"], ["ctrl-n", "down"], ["ctrl-k", "up"], ["ctrl-p", "up"]]
+        .map(([keystroke, to]) => ({ keystroke, action: `auto_${to}`, context: "AutoChoice > Input" }))));
+    // The list and the runs: the keyboard row (j/k, g/G, Enter); pane.go reaches the card ("focus").
+    this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
+    this.at = 0;
+    this.runAt = 0;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        if (await nextCommand() !== "focus") continue;
+        this.handle.focus();
+        cx.notify();
+      }
+    });
     this.minute = 0;
     this.again = 0;
     cx.timer.every(2000, (cx) => this.follow(cx));
@@ -234,16 +251,53 @@ export default class Automations extends View {
   }
 
   go(page, cx) {
+    if (page === "runs" && this.page === "list") this.runAt = 0;
     this.page = page;
     this.error = "";
+    if (page !== "form") this.handle.focus();
     cx.notify();
   }
 
-  // The card lives on while it is hidden: opening it again starts at the list.
+  // The card lives on while it is hidden: opening it again (its key) starts at the list, with the keyboard.
   restart() {
     const opened = shared("automations.opened");
     if (opened === this.opened) return;
-    Object.assign(this, { opened, page: "list", back: "list", error: "" });
+    Object.assign(this, { opened, page: "list", back: "list", error: "", at: 0 });
+    if (opened) this.handle.focus();
+  }
+
+  // The rows the keyboard moves on: the automations, or the runs that have a result.
+  keyRows() {
+    if (this.page === "list") return this.list ?? [];
+    if (this.page === "runs") return this.results(this.id);
+    return [];
+  }
+
+  // j/k or ↑/↓ move, g/G or Home/End go to the ends, Enter opens. Esc is the auto_escape action.
+  key(e, cx) {
+    if (!["list", "runs"].includes(this.page) || !this.handle.is_focused()) return;
+    const m = e.modifiers, plain = !m.control && !m.alt && !m.platform;
+    const key = plain && e.key_char?.length === 1 ? e.key_char : e.keystroke;
+    const rows = this.keyRows(), field = this.page === "list" ? "at" : "runAt";
+    if (!rows.length) return;
+    const at = Math.max(0, Math.min(rows.length - 1, this[field]));
+    const to = ["j", "down"].includes(key) ? at + 1 : ["k", "up"].includes(key) ? at - 1
+      : ["g", "home"].includes(key) ? 0 : ["G", "end"].includes(key) ? rows.length - 1 : null;
+    if (to !== null) {
+      this[field] = Math.max(0, Math.min(rows.length - 1, to));
+      this.scroll.scroll_to_item(this[field]);
+    } else if (key === "enter") {
+      const row = rows[at];
+      if (this.page === "list") { this.id = row.id; this.go("runs", cx); }
+      else if (row.state !== "skipped") this.showRun(row, cx);
+    } else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  // The keyboard row, while the card has the keyboard.
+  lit(page, i) {
+    return this.page === page && this.handle.is_focused() && i === Math.min(this[page === "list" ? "at" : "runAt"], this.keyRows().length - 1);
   }
 
   showRun(result, cx) {
@@ -331,9 +385,15 @@ export default class Automations extends View {
     });
   }
 
+  // Esc closes the top layer: a dropdown, the form, a run, the runs; on the list, it gives the keyboard back to the pane.
   escape(cx) {
-    if (this.page !== "form") return;
-    if (!this.form.escape(cx)) this.closeForm(cx);
+    if (this.page === "form") { if (!this.form.escape(cx)) this.closeForm(cx); }
+    else if (this.page === "run") this.go("runs", cx);
+    else if (this.page === "runs") this.go("list", cx);
+    else {
+      const pane = focused()?.pane;
+      if (pane) run("pane.focus", { pane });
+    }
   }
 
   // ---- the card: view ------------------------------------------------------------------
@@ -402,11 +462,11 @@ export default class Automations extends View {
         .child(this.button(t, "auto-edit", "Edit", (cx) => this.openForm(automation, cx))));
   }
 
-  card(automation, t) {
+  card(automation, t, i) {
     const runs = this.results(automation.id);
     const last = runs.find((r) => r.state === "running" || ["working", "blocked"].includes(r.agent)) ?? runs[0];
     const next = this.nextText(automation);
-    return v_flex().gap(6).p(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
+    return v_flex().gap(6).p(10).rounded(8).border(1).border_color(this.lit("list", i) ? t.accent : t.border).bg(t.surface)
       .child(h_flex().gap(7).items_center()
         .child(this.kindIcon(automation, 13, t))
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(automation.active ? t.foreground : t.muted).child(automation.name))
@@ -431,13 +491,14 @@ export default class Automations extends View {
   listPage(t) {
     if (!this.list) return [];
     if (!this.list.length) return [this.empty(t, "No automations.")];
-    return this.list.map((a) => this.card(a, t));
+    return this.list.map((a, i) => this.card(a, t, i));
   }
 
   runsPage(t) {
     const runs = this.results(this.id);
     if (!runs.length) return [this.empty(t, "No runs.")];
-    return runs.map((r) => h_flex().id(`result-${r.id}`).flex_none().gap(8).p(10).items_center().rounded(8).border(1).border_color(t.border).bg(t.surface)
+    return runs.map((r, i) => h_flex().id(`result-${r.id}`).flex_none().gap(8).p(10).items_center().rounded(8).border(1)
+      .border_color(this.lit("runs", i) ? t.accent : t.border).bg(t.surface)
       .when(r.state !== "skipped", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.showRun(r, cx)))
       .child(this.stateIcon(r, 13, t))
       .child(v_flex().flex_1().min_w(0).gap(2)
@@ -492,8 +553,11 @@ export default class Automations extends View {
     this.restart();
     const t = theme();
     const body = this.page === "form" ? [this.form.view(t)] : this.page === "runs" ? this.runsPage(t) : this.page === "run" ? this.runPage(t) : this.listPage(t);
-    return v_flex().id("automations").key_context("Automations").size_full().min_h(0).rounded(10).overflow_hidden()
+    return v_flex().id("automations").key_context("Automations").track_focus(this.handle).size_full().min_h(0).rounded(10).overflow_hidden()
       .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      // A press on the list or the runs gives the card the keyboard; the form's fields and a run's text keep theirs.
+      .when(["list", "runs"].includes(this.page), (el) => el.on_mouse_down("left", () => this.handle.focus()))
+      .on_key_down((e, cx) => this.key(e, cx))
       .on_action("auto_tab", (_e, cx) => { if (this.page === "form") this.form.tab(1, cx); })
       .on_action("auto_shift_tab", (_e, cx) => { if (this.page === "form") this.form.tab(-1, cx); })
       .on_action("auto_escape", (_e, cx) => this.escape(cx))
@@ -504,7 +568,7 @@ export default class Automations extends View {
       .child(this.header(t))
       .when(Boolean(this.error), (el) => el.child(div().flex_none().px(14).pt(10).text_size(11).text_color(t.blocked).child(this.error)))
       .child(v_flex().id(`auto-body-${this.page}`).flex_1().min_h(0).p(this.page === "form" ? 14 : 10).gap(10)
-        .when(this.page !== "run", (el) => el.overflow_y_scrollbar()).children(body)) // one run's output scrolls by itself
+        .when(this.page !== "run", (el) => el.overflow_y_scrollbar().track_scroll(this.scroll)).children(body)) // one run's output scrolls by itself
       .when(this.page === "form", (el) => el.child(this.footer(t)));
   }
 }

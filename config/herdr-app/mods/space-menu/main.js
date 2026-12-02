@@ -1,7 +1,7 @@
 // A space's context menu: props { id, git: "main" | "linked" | null }.
 // As Herdr's `menu`, but its worktree items open the Git popup, which uses wt;
 // Herdr's open its `worktree` dialog, which runs git directly and skips the wt hooks.
-// ↑/↓ move, Enter runs, Esc closes.
+// j/k or ↑/↓ move, g/G or Home/End go to the ends, Enter runs, Esc closes.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -39,8 +39,12 @@ export default class SpaceMenu extends View {
     const list = items(props() ?? {});
     return v_flex().id("space-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
+        const m = e.modifiers, plain = !m.control && !m.alt && !m.platform;
+        const key = plain && e.key_char?.length === 1 ? e.key_char : e.key;
+        if (["j", "down"].includes(key)) this.at = Math.min(this.at + 1, list.length - 1);
+        else if (["k", "up"].includes(key)) this.at = Math.max(this.at - 1, 0);
+        else if (["g", "home"].includes(key)) this.at = 0;
+        else if (["G", "end"].includes(key)) this.at = list.length - 1;
         else if (e.key === "enter") this.choose(list[this.at]);
         else if (e.key === "escape") closeOverlay(props()?.overlay);
         else return;

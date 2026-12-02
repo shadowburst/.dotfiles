@@ -2,7 +2,7 @@
 // from each agent's own storage by sessions.py, to open one again. One that a terminal shows
 // now has a dot, and opening it goes to that terminal; any other opens in a new tab of the
 // space that shows its folder, else in a new space.
-// A dialog. Key command: "mod.open:history" (toggles). Type to filter, ↑/↓ and Enter to open,
+// A dialog. Key command: "mod.open:history" (toggles). Type to filter, ↑/↓ (or Ctrl+J/K, Ctrl+N/P) and Enter to open,
 // ctrl+d to hide a session, ctrl+r to read again, Esc to close.
 // A scope shows only the sessions of one worktree, of one repository (all its worktrees), or all.
 // It starts on the worktree of the focused terminal; Tab / Shift+Tab widen and narrow it, and
@@ -114,6 +114,9 @@ export default class History extends View {
       { keystroke: "shift-tab", action: "history_narrower", context },
       { keystroke: "alt-down", action: "history_scopes", context },
       { keystroke: "escape", action: "history_escape", context },
+      // The search field keeps the letters: Ctrl-j/n and Ctrl-k/p move the list.
+      ...["ctrl-j", "ctrl-n"].map((keystroke) => ({ keystroke, action: "history_down", context })),
+      ...["ctrl-k", "ctrl-p"].map((keystroke) => ({ keystroke, action: "history_up", context })),
     ]));
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
@@ -352,13 +355,13 @@ export default class History extends View {
     this.reveal = false;
     const step = (by, cx) => {
       if (!rows.length) return;
-      this.at = (this.at + by + rows.length) % rows.length;
+      this.at = Math.max(0, Math.min(rows.length - 1, this.at + by));
       this.reveal = true;
       cx.notify();
     };
     const scopeStep = (by, cx) => {
       const n = this.scopes().length;
-      this.scopeAt = (this.scopeAt + by + n) % n;
+      this.scopeAt = Math.max(0, Math.min(n - 1, this.scopeAt + by));
       this.scopeScroll.scroll_to_item(this.scopeAt);
       cx.notify();
     };
@@ -369,6 +372,8 @@ export default class History extends View {
       .on_action("history_narrower", (_e, cx) => this.stepScope(-1, cx))
       .on_action("history_scopes", (_e, cx) => this.showScopes(!this.scopesOpen, cx))
       .on_action("history_escape", (_e, cx) => this.escape(cx))
+      .on_action("history_down", (_e, cx) => (this.scopesOpen ? scopeStep : step)(1, cx))
+      .on_action("history_up", (_e, cx) => (this.scopesOpen ? scopeStep : step)(-1, cx))
       .on_key_down((e, cx) => {
         const k = e.key;
         if (this.scopesOpen && (k === "down" || k === "up")) scopeStep(k === "down" ? 1 : -1, cx);
@@ -397,7 +402,7 @@ export default class History extends View {
             .role("list_box").accessibility_label("Agent sessions").children(items)
           : v_flex().flex_1().items_center().justify_center().text_size(12.5).child(empty)))
       .child(h_flex().flex_none().h(40).px(20).gap(14).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim)
-        .child(h_flex().gap(6).items_center().child(this.kbd("↑↓", t)).child("select"))
+        .child(h_flex().gap(6).items_center().child(this.kbd("↑↓ Ctrl J/K", t)).child("select"))
         .child(h_flex().gap(6).items_center().child(this.kbd("↵", t)).child("open"))
         .child(h_flex().gap(6).items_center().child(this.kbd("Tab", t)).child("scope"))
         .child(h_flex().gap(6).items_center().child(this.kbd("Ctrl D", t)).child("hide"))

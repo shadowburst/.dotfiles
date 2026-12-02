@@ -13,7 +13,7 @@
 // dialog; the layout's float (props.poll) finds OpenCode's sub-agents (children.js), places
 // ready worktrees and ends unused viewers.
 //
-// Keys in the list: j/k or arrows select, ↵ types in the shell (click the list to come back),
+// Keys in the list: j/k or arrows select, g/G or Home/End go to the ends, ↵ types in the shell (click the list to come back),
 // t keeps it as a tab, x stops it (twice), d dismisses a finished one, Esc closes.
 
 import { View, div, image, svg } from "gpui-kit";
@@ -185,7 +185,7 @@ export default class Shells extends View {
     const list = this.visible();
     if (!list.length) return;
     const at = list.findIndex((s) => s.key === shared("shells.selected"));
-    const next = Math.min(Math.max((at < 0 ? 0 : at + d), 0), list.length - 1);
+    const next = Math.min(Math.max((at < 0 && Math.abs(d) === 1 ? 0 : at + d), 0), list.length - 1);
     this.scroll.scroll_to_item(this.index?.get(list[next].key) ?? 0);
     this.select(list[next].key, cx, 100);
   }
@@ -238,6 +238,8 @@ export default class Shells extends View {
     const key = e.key_char?.length === 1 && !e.modifiers.control && !e.modifiers.alt ? e.key_char : e.keystroke;
     if (["j", "down"].includes(key)) return this.move(1, cx);
     if (["k", "up"].includes(key)) return this.move(-1, cx);
+    if (["g", "home"].includes(key)) return this.move(-Infinity, cx);
+    if (["G", "end"].includes(key)) return this.move(Infinity, cx);
     if (key === "enter") return this.type();
     if (key === "escape") return closeShells();
     if (key === "t") return this.keep();

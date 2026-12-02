@@ -79,6 +79,7 @@ export function inboxTop(view, t, model) {
         : avatar(scoped[0].id, scoped[0].name, 16))), radiusOf("sm")))
     .content(v_flex().id("inbox-scope-panel").w(288).mt(4).p(4).rounded(8)
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
+      .key_context("InboxScope")
       .on_key_down((e, cx) => {
         const to = step(e, view.scopeAt, view.matches().length);
         if (to < 0) return;
@@ -86,6 +87,8 @@ export function inboxTop(view, t, model) {
         cx.stop_propagation();
         cx.notify();
       })
+      .on_action("t3_inbox_scope_down", (_e, cx) => { const to = step({ key: "down" }, view.scopeAt, view.matches().length); if (to >= 0) view.scopeAt = to; cx.notify(); })
+      .on_action("t3_inbox_scope_up", (_e, cx) => { const to = step({ key: "up" }, view.scopeAt, view.matches().length); if (to >= 0) view.scopeAt = to; cx.notify(); })
       // As T3's ComboboxSearchInput: 12 in and 10 down less the 1 it shifts up, a 26 field, 6 to the rule. Its text starts 20 from
       // the icon, 4 before the names, and inside the button's left edge as the panel hangs from it.
       .child(h_flex().mx(8).mt(5).h(33).pb(6).gap(4).flex_none().items_center().border_b_1().border_color(t.border)

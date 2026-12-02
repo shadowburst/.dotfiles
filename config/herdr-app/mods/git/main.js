@@ -3,7 +3,7 @@
 // Remove views for the selected row (on a remote row, x deletes that remote branch). Every view has its buttons at the bottom.
 // Adopt is for a finished task: the worktree goes, and the main checkout switches to its
 // branch, with its uncommitted changes.
-// / filters both panes, H and L change the preview, p pulls the selected branch,
+// / filters both panes, H and L (or [ and ]) change the preview, also from a focused preview, p pulls the selected branch,
 // Diff and Changes list the files, closed: a click, or Enter and Space with j and k in
 // the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua). The
 // Commit view shows the same Changes list beside the message,
@@ -239,6 +239,11 @@ export default class Worktrees extends View {
       ...CHOICE_KEYS.map((keystroke) => ({
         keystroke, action: `wt_choice_${keystroke.replace("-", "_")}`, context: "WtChoice > Input",
       })),
+      // In a text field, Ctrl-j/n and Ctrl-k/p move the list as ↓ and ↑ do.
+      ...[["ctrl-n", "down"], ["ctrl-j", "down"], ["ctrl-p", "up"], ["ctrl-k", "up"]].flatMap(([keystroke, to]) => [
+        { keystroke, action: `wt_branch_${to}`, context: "WtBranch > Input" },
+        { keystroke, action: `wt_choice_${to}`, context: "WtChoice > Input" },
+      ]),
     ]);
 
     this.handle.focus();
@@ -535,11 +540,13 @@ export default class Worktrees extends View {
   }
 
   setPreview(mode, cx) {
+    // From a focused preview ([ and ]), the keyboard stays in the preview pane.
+    const inPreview = this.previewHandle.is_focused() || this.graph.handle.is_focused() || this.graph.detailsHandle.is_focused();
     this.preview = (mode + PREVIEW_MODES.length) % PREVIEW_MODES.length;
     this.fileCursor = 0;
     this.scrollPreview(-Infinity);
     this.loadPreview(cx, false, this.preview === 0);
-    this.handle.focus();
+    (!inPreview ? this.handle : this.preview === 0 ? this.graph.handle : this.previewHandle).focus();
     cx.notify();
   }
 
@@ -670,8 +677,8 @@ export default class Worktrees extends View {
       case "G": case "end": return this.move(this.rows.length, cx);
       case "ctrl-d": this.scrollPreview(page); return cx.notify();
       case "ctrl-u": this.scrollPreview(-page); return cx.notify();
-      case "L": return this.setPreview(this.preview + 1, cx);
-      case "H": return this.setPreview(this.preview - 1, cx);
+      case "L": case "]": return this.setPreview(this.preview + 1, cx);
+      case "H": case "[": return this.setPreview(this.preview - 1, cx);
       case "p": return this.pullCurrent(cx);
       case "P": return this.pushCurrent(cx);
       case "c": return this.openCommit(cx);
@@ -1156,6 +1163,8 @@ export default class Worktrees extends View {
     if (previewFocus) {
       if (["j", "down"].includes(key)) return this.moveFile(1, cx);
       if (["k", "up"].includes(key)) return this.moveFile(-1, cx);
+      if (["g", "home"].includes(key)) return this.moveFile(-Infinity, cx);
+      if (["G", "end"].includes(key)) return this.moveFile(Infinity, cx);
       if (["enter", "space", "o"].includes(key)) return this.toggleFile(this.fileCursor, cx);
       if (["ctrl-d", "ctrl-u"].includes(key)) {
         this.scrollPreview(key === "ctrl-d" ? 10 : -10);

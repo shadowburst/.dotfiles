@@ -2,10 +2,12 @@
 import { div } from "gpui-kit";
 import { settings } from "herdr";
 
-// ↑/↓, round the ends; with nothing lit, ↓ is the first row and ↑ the last. The row to move to, or -1 for any other key.
+// ↑/↓, stopping at the ends, as the other mods' lists do; with nothing lit, ↓ is the first row and ↑ the last.
+// The row to move to, or -1 for any other key.
 export function step(e, at, n) {
   if (!n || (e.key !== "down" && e.key !== "up")) return -1;
-  return e.key === "down" ? (at + 1) % n : (at <= 0 ? n : at) - 1;
+  if (at < 0) return e.key === "down" ? 0 : n - 1;
+  return Math.max(0, Math.min(n - 1, at + (e.key === "down" ? 1 : -1)));
 }
 
 // A menu with no search field, as T3's Base UI menus: ↑/↓, Home, End, and typing a row's first letters (750ms apart at most);
