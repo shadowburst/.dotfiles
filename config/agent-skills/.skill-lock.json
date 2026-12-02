@@ -50,20 +50,24 @@
       "updatedAt": "2026-11-03T10:33:40.360Z"
     },
     "cross-review": {
+      "commit": "30c1e7497bb0fc17594738005939c934f4090cb7",
       "installedAt": "2026-11-03T10:35:25.645Z",
-      "skillFolderHash": "44f32eb33389e71fe62b3c21d18e25698b47e020e92cf23f2beb097cf292e4c0",
-      "source": "/home/pbaudry/Projects/skills",
-      "sourceType": "local",
-      "sourceUrl": "/home/pbaudry/Projects/skills",
-      "updatedAt": "2026-12-02T08:44:52.477Z"
+      "skillFolderHash": "e1a328eb1e584b7d7c12ed03c12a31798ca3edbd",
+      "skillPath": "skills/cross-review/SKILL.md",
+      "source": "Lynx-Business/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/Lynx-Business/skills.git",
+      "updatedAt": "2026-12-02T09:37:00.357Z"
     },
     "deliver-pr": {
+      "commit": "30c1e7497bb0fc17594738005939c934f4090cb7",
       "installedAt": "2026-11-03T10:35:25.647Z",
-      "skillFolderHash": "b2ec10278fd1926ac19f2e551a0c506cd1c4243c06c73a8ccd53b47df1c15e63",
-      "source": "/home/pbaudry/Projects/skills",
-      "sourceType": "local",
-      "sourceUrl": "/home/pbaudry/Projects/skills",
-      "updatedAt": "2026-12-02T08:44:52.480Z"
+      "skillFolderHash": "cefe991d2e4beb1e24edde4ee0bf2e8049409c3d",
+      "skillPath": "skills/deliver-pr/SKILL.md",
+      "source": "Lynx-Business/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/Lynx-Business/skills.git",
+      "updatedAt": "2026-12-02T09:37:00.359Z"
     },
     "diagnosing-bugs": {
       "installedAt": "2026-06-22T07:49:25.303Z",
@@ -139,20 +143,24 @@
       "updatedAt": "2026-11-03T10:33:43.927Z"
     },
     "review-pr": {
+      "commit": "30c1e7497bb0fc17594738005939c934f4090cb7",
       "installedAt": "2026-09-23T12:49:33.294Z",
-      "skillFolderHash": "8e919d738e55a2e70c7bcf991b3d6235eec43def5f1407ed1d2c1e4eaa38a814",
-      "source": "/home/pbaudry/Projects/skills",
-      "sourceType": "local",
-      "sourceUrl": "/home/pbaudry/Projects/skills",
-      "updatedAt": "2026-12-02T08:44:52.481Z"
+      "skillFolderHash": "4dfca2490a4b7d514687613084bbe02587886c18",
+      "skillPath": "skills/review-pr/SKILL.md",
+      "source": "Lynx-Business/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/Lynx-Business/skills.git",
+      "updatedAt": "2026-12-02T09:37:00.368Z"
     },
     "ship-release": {
+      "commit": "30c1e7497bb0fc17594738005939c934f4090cb7",
       "installedAt": "2026-11-16T14:41:32.085Z",
-      "skillFolderHash": "d954e57022a014053a78645a28ca94a9013e13487aeca2e39be16c26fd5554f1",
-      "source": "/home/pbaudry/Projects/skills",
-      "sourceType": "local",
-      "sourceUrl": "/home/pbaudry/Projects/skills",
-      "updatedAt": "2026-12-02T08:44:52.482Z"
+      "skillFolderHash": "3dbf6ceba7a75650ccea476d472106c02af54d18",
+      "skillPath": "skills/ship-release/SKILL.md",
+      "source": "Lynx-Business/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/Lynx-Business/skills.git",
+      "updatedAt": "2026-12-02T09:37:00.369Z"
     },
     "tdd": {
       "installedAt": "2026-05-19T12:03:09.735Z",
@@ -174,12 +182,14 @@
       "updatedAt": "2026-12-01T07:49:16.733Z"
     },
     "watch-pr": {
+      "commit": "30c1e7497bb0fc17594738005939c934f4090cb7",
       "installedAt": "2026-11-03T10:35:25.656Z",
-      "skillFolderHash": "1a5c5021a90c0bda7c26bac669e02fa761f517061dc769ebb6c44220ed544284",
-      "source": "/home/pbaudry/Projects/skills",
-      "sourceType": "local",
-      "sourceUrl": "/home/pbaudry/Projects/skills",
-      "updatedAt": "2026-12-02T08:44:52.483Z"
+      "skillFolderHash": "86e38200822d648c92c9f841dc7fc3217fa8c919",
+      "skillPath": "skills/watch-pr/SKILL.md",
+      "source": "Lynx-Business/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/Lynx-Business/skills.git",
+      "updatedAt": "2026-12-02T09:37:00.370Z"
     },
     "wizard": {
       "installedAt": "2026-08-06T21:22:13.528Z",
