@@ -38,7 +38,7 @@ WINDOWS = [(8 * 60 + 30, 13 * 60), (14 * 60, 17 * 60)]  # minutes of the day
 DAY = sum(last - first for first, last in WINDOWS)
 SLOT = 5  # minutes
 SMALLEST = 15  # minutes: the smallest entry
-ASKED = 10  # minutes: the smallest work that the draft lists, except your PRs without a ticket
+ASKED = 10  # minutes of activity: the smallest work that the draft lists, except your PRs without a ticket
 GAP = 60  # minutes without activity that the draft shows
 KEPT = 14  # days that a day stays open
 OPEN_AT = 15 * 60  # today is open from this minute
@@ -840,7 +840,8 @@ def draft_days(days, api):
         return {"days": [], "work": []}
     period, entries = Period(days), api.entries(min(days), max(days))
     assign, units = read_assign(), period.works.units
-    out, shown = [], collections.Counter()  # unit -> minutes
+    out, shown = [], collections.Counter()  # unit -> minutes, shared with the other units of each slot
+    own = collections.Counter()  # unit -> minutes, not shared: parallel agents make short work look shorter
     for day in days:
         keys = period.keys(day)
         free, total = free_slots(day, entries, [])
@@ -855,13 +856,14 @@ def draft_days(days, api):
                 found = {k for k in period.active[day].get(minute, ()) if k}
                 for k in found:
                     minutes[k] += SLOT / len(found)
+                    own[k] += SLOT
             shown.update(minutes)
             out.append({"date": day.isoformat(), "free_minutes": total * SLOT,
                         "work": {k: round(v) for k, v in minutes.most_common() if round(v)}})
     work = []
     for key, minutes in shown.most_common():
         unit, pull = units[key], units[key]["pull"]
-        if minutes < ASKED and not (period.works.mine(unit) and not unit["tasks"]):
+        if own[key] < ASKED and not (period.works.mine(unit) and not unit["tasks"]):
             continue
         item = {"key": key, "minutes": round(minutes), "linked": unit["tasks"], "answer": assign["work"].get(key)}
         if pull:

@@ -390,6 +390,17 @@ class Day(unittest.TestCase):
         self.assertIn("skipped", draft["days"][1])
         self.assertFalse([c for c in self.data["calls"] if "POST" in c or "edit" in c])
 
+    def test_draft_lists_short_work_among_parallel_agents(self):
+        for n, branch in enumerate(("feat/a", "feat/b", "feat/c"), 1):
+            self.pull(n, branch, A)
+            self.work(TUESDAY, "09:00", "12:00", branch, session=f"s{n}")
+        self.work(TUESDAY, "10:00", "10:15", "fix/bug", session="s9")  # 15 minutes, a quarter of each slot
+        self.work(TUESDAY, "11:00", "11:05", "fix/tiny", session="s8")
+        self.store()
+        work = {x["key"]: x["minutes"] for x in self.tool("draft", TUESDAY, HC_TERMINAL_ID="")["work"]}
+        self.assertEqual(work["Lynx-Business/app fix/bug"], 4)
+        self.assertNotIn("Lynx-Business/app fix/tiny", work)
+
     # ---- writes
 
     def proposal(self, confirmed=True, **pull):
