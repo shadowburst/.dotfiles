@@ -58,7 +58,7 @@ Before the push, run only the test files the change touches, and rerun one only 
 
 - **`scripts/verify.sh`** on each head you push: static checks, then the test files changed since the stack's base. Status `changed: …`. In a stack, run it on the top PR only: its success marks every PR below (`… (via stack top <sha>)`).
 - **`scripts/verify.sh --full`** once per PR (normal, risky); in a stack, once on the top PR after the stack's review. That run stays valid, pass or fail: run it again only when the user asks. It runs both test steps, so it lists every failure. After a failure: fix each failed test, run its file, push, and run `scripts/verify.sh`. Status `full: …`.
-- Run verify in the background (`timeout 90m scripts/verify.sh --full` for the full run) and act on its exit; no "still waiting" turns, no `sleep` loops. Exit 124 is a blocker to report (auto: draft with `Needs you:`), not a reason to run it again.
+- Run verify bare in the background (`timeout 90m scripts/verify.sh --full` for the full run), so the user watches its output live, and act on its exit; no "still waiting" turns, no `sleep` loops. Exit 124 is a blocker to report (auto: draft with `Needs you:`), not a reason to run it again.
 - Take Evidence from verify's closing summary. Read `storage/logs/verify.log` only when it is not enough, and only the lines you need (`grep`, `tail`).
 - **Flaky:** a test that fails in the `--full` run and passes alone. Add Pest's `->flaky()` to it with `// Flaky under parallel load (found <YYYY-MM-DD>).`, commit, run `scripts/verify.sh`, and name it in Evidence.
 - A repo without `scripts/verify.sh`: run its documented checks, then `gh api repos/{owner}/{repo}/statuses/<sha> -f state=success -f context=local/verify -f description="full: <result>"`.
