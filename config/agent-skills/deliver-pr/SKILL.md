@@ -42,10 +42,10 @@ From `git diff --stat <base>` (or the plan); the user can override it ("deliver 
 1. **Start** in the current checkout, on the task's branch; all steps run there. Read the ClickUp task once; its ID comes from the branch name, the session's messages, or the PR's `- ClickUp:` line.
 2. **Plan** (normal, risky) in 5–10 lines: goal, approach, the existing pattern you follow (`file:line`), what stays out. Use the shape the code already has; add a layer, abstraction, or registry only when the task needs one, in its smallest version, listed under Decisions taken (auto mode: the PR stays draft). Interactive, risky or design-level: the user confirms the plan once; a plan or design already confirmed in this session (grilling, a summary) counts. Auto: the plan goes at the top of the PR body.
 3. **Before capture** (UI change), before the first edit: [EVIDENCE.md](EVIDENCE.md).
-4. **Build.** Normal and risky: first a test that fails without the change; keep its red and green output as the behaviour evidence. Before each commit: `composer fix` and `pnpm run fix` (those the repo has). Conventional commits.
+4. **Build.** Normal and risky: first a test that fails without the change; keep its red and green output as the behaviour evidence. Commit it only when it passes the `cross-review` skill's Tests rule; otherwise it is **temporary**: keep it untracked. Before each commit: `composer fix` and `pnpm run fix` (those the repo has). Conventional commits.
 5. **Review** (normal, risky): the `cross-review` skill, with the tier and the plan.
-6. **Push.** `git fetch`; when the base moved, rebase on `origin/<base>`; `git push --force-with-lease`.
-7. **Verify.** UI change: capture the after state ([EVIDENCE.md](EVIDENCE.md)). Then `scripts/verify.sh --full` (normal, risky) or `scripts/verify.sh` (trivial), per [Tests](#tests). On failure: fix, commit, push, `scripts/verify.sh`.
+6. **Push.** Delete the temporary tests. `git fetch`; when the base moved, rebase on `origin/<base>`; `git push --force-with-lease`.
+7. **Verify** a head without a `local/verify` success. UI change: capture the after state ([EVIDENCE.md](EVIDENCE.md)). Then `scripts/verify.sh --full` (normal, risky) or `scripts/verify.sh` (trivial), per [Tests](#tests). On failure: fix, commit, push, `scripts/verify.sh`.
 8. **PR.** Write the [body](#pr-body). Title: a conventional commit that the repo's `.github/workflows/pr-title.yml` accepts. New PR, once: `gh pr create --base <base> --body-file <file> [--attach '<path>#<description>' …]`, ready unless blocked. Existing PR: `gh pr edit --body-file` only when the content changed.
 9. **ClickUp**, once at the end: [ClickUp](#clickup).
 10. **Report:** PR link, ready or draft, decisions, risks. In a stack, the stack is the task: go on to the next PR, and report once, after the top PR.
@@ -54,12 +54,12 @@ From `git diff --stat <base>` (or the plan); the user can override it ("deliver 
 
 ## Tests
 
-While coding and between review rounds, run the tests the change needs. Under Composer, options need `--`: `composer test -- <file> --filter=<name>`. Verify runs on the host, after the push:
+Before the push, run only the test files the change touches, and rerun one only when the code under it changed; the full suite runs once, in `scripts/verify.sh --full`. Under Composer, options need `--`: `composer test -- <file> --filter=<name>`. Verify runs on the host, after the push:
 
 - **`scripts/verify.sh`** on each head you push: static checks, then the test files changed since the stack's base. Status `changed: …`. In a stack, run it on the top PR only: its success marks every PR below (`… (via stack top <sha>)`).
 - **`scripts/verify.sh --full`** once per PR (normal, risky); in a stack, once on the top PR after the stack's review. That run stays valid, pass or fail: run it again only when the user asks. It runs both test steps, so it lists every failure. After a failure: fix each failed test, run its file, push, and run `scripts/verify.sh`. Status `full: …`.
 - Run verify in the background (`timeout 90m scripts/verify.sh --full` for the full run) and act on its exit; no "still waiting" turns, no `sleep` loops. Exit 124 is a blocker to report (auto: draft with `Needs you:`), not a reason to run it again.
-- A failing step prints its end. Read `storage/logs/verify.log` only when that is not enough, and only the lines you need (`grep`, `tail`).
+- Take Evidence from verify's closing summary. Read `storage/logs/verify.log` only when it is not enough, and only the lines you need (`grep`, `tail`).
 - **Flaky:** a test that fails in the `--full` run and passes alone. Add Pest's `->flaky()` to it with `// Flaky under parallel load (found <YYYY-MM-DD>).`, commit, run `scripts/verify.sh`, and name it in Evidence.
 - A repo without `scripts/verify.sh`: run its documented checks, then `gh api repos/{owner}/{repo}/statuses/<sha> -f state=success -f context=local/verify -f description="full: <result>"`.
 

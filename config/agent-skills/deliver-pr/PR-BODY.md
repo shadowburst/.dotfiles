@@ -139,7 +139,7 @@ One sentence: the problem and the outcome.
 
 Execution evidence first: for each state, the command, the revision, and short observed output. Pseudocode belongs in What Changed. These examples show the format, not results:
 
-Regression — the same test on both revisions (the red-then-green test from Build):
+Regression — the red and green runs of the test from Build, with no extra run; mark a temporary one `(temporary, deleted)` after the command:
 
 ````markdown
 Command: `python3 -m unittest tests.test_save.SaveTests.test_unchanged_content`
@@ -171,7 +171,7 @@ New behaviour — no comparable before state:
 Then, one line each when they apply:
 
 - **Tier:** trivial, normal, or risky.
-- **Full run:** its commit (in a stack, the top PR's run) and result; after a failure, each failed test with its fix; tests marked flaky.
+- **Full run:** its commit (in a stack, the top PR's run), result, test counts, and duration, from verify's summary; after a failure, each failed test with its fix; tests marked flaky.
 - **Review:** `Cross-reviewed: <N> rounds with <model>. Verdict: <approved | open findings>`.
 - **UI:** assets as `![<description>](<path>)` ([EVIDENCE.md](EVIDENCE.md#github)), or "before not captured".
 - `not verified: <what>`, one line per change you could not verify.
