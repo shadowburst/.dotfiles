@@ -1,8 +1,9 @@
 # nas
 
 AMD Lenovo laptop, core + CLI + Home Manager only; no GUI, gaming, or work scope.
-Native Nextcloud, Immich, Jellyfin, and Transmission. Application data is on the
-internal OS disk under `/srv`; there is no separate data mount or SMB/NFS share.
+Native Nextcloud, Immich, Jellyfin, and Transmission. The internal OS disk holds
+the application files under `/srv` and the PostgreSQL data under
+`/var/lib/postgresql`. There is no separate data mount or SMB/NFS share.
 
 Feature configuration lives in flat `modules/` files (Nextcloud, Immich,
 Jellyfin, PostgreSQL, media storage, and secrets), with Transmission's server
@@ -98,7 +99,7 @@ VPN must be configured separately.
 - `/srv/nextcloud`: Nextcloud configuration and user files.
 - `/srv/immich`: Immich photos/videos, owned privately by `immich`.
 - `/srv/jellyfin`: Jellyfin configuration and metadata.
-- `/srv/postgresql/17`: Nextcloud and Immich databases.
+- `/var/lib/postgresql/17`: Nextcloud and Immich databases (NixOS default).
 - `/srv/transmission`: torrent metadata/resume state.
 - `/srv/media/{downloads,incomplete,movies,tv}`: shared `media` group; `pbaudry`
   can manage it, Transmission writes downloads, Jellyfin gets read-only access.
@@ -125,8 +126,8 @@ systemctl status nextcloud-setup immich-server jellyfin transmission
 ```
 
 **Backups are deferred, not provided.** Before trusting this with irreplaceable
-files, back up `/srv` with consistent PostgreSQL dumps (both databases), plus
-`/etc/nas` and the host configuration to a different disk or remote destination.
+files, back up `/srv`, consistent PostgreSQL dumps of both databases, `/etc/nas`,
+and the host configuration to a different disk or remote destination.
 Stop application writes while capturing a consistent backup; copying a running
 PostgreSQL data directory is not sufficient. Tailnet identity also lives in
 `/var/lib/tailscale`; Redis and ML/transcode caches are disposable. Test restoring
