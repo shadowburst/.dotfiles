@@ -285,8 +285,9 @@ export default class Worktrees extends View {
     if (!repo || this.fetching || (this.fetched && Date.now() - this.fetched < FETCH_AGE)) return;
     this.fetching = "auto";
     cx.notify();
+    const fetch = this.fetchDone = fetchRemotes(repo.root, repo.machine);
     cx.spawn(async (cx) => {
-      const r = await fetchRemotes(repo.root, repo.machine);
+      const r = await fetch;
       if (this.fetching === "auto") this.fetching = false;
       if (this.repo !== repo) return;
       if (!r.ok) this.setMessage(`Fetch failed: ${brief(r.err)}`, false);
@@ -346,8 +347,9 @@ export default class Worktrees extends View {
     if (this.fetching) return;
     this.fetching = "manual";
     const repo = this.repo;
+    const fetch = this.fetchDone = this.task(repo, { kind: "worktree-fetch", title: `Fetch · ${repo.name}`, argv: ["git", "fetch", "--all", "--prune"] });
     cx.spawn(async (cx) => {
-      const r = await this.task(repo, { kind: "worktree-fetch", title: `Fetch · ${repo.name}`, argv: ["git", "fetch", "--all", "--prune"] });
+      const r = await fetch;
       if (this.repo !== repo) { this.fetching = false; return; }
       this.fetching = false;
       this.setMessage(r.ok ? "Fetched all remotes." : `Fetch failed: ${brief(r.err)}`, r.ok);
@@ -367,6 +369,9 @@ export default class Worktrees extends View {
     this.busy = `Pulling ${rowName(r)}…`;
     cx.notify();
     cx.spawn(async (cx) => {
+      // `git fetch --all` and the pull's own fetch both write FETCH_HEAD: together, the
+      // upstream shows twice and a rebase pull stops ("Cannot rebase onto multiple branches").
+      if (this.fetching) await this.fetchDone?.catch(() => {});
       const res = await pull(repo.root, r, repo.machine, this.runner(repo, "worktree-pull", `Pull · ${rowName(r)}`));
       this.busy = null;
       if (this.repo !== repo) return;
