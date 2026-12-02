@@ -35,7 +35,6 @@ require("conform").setup({
     ["markdown"] = { "oxfmt", "prettierd", stop_after_first = true },
     ["markdown.mdx"] = { "oxfmt", "prettierd", stop_after_first = true },
     ["php"] = { "mago_format", "pint", stop_after_first = true },
-    ["qml"] = { "qmlformat" },
     ["nix"] = { "nixfmt" },
     ["scss"] = { "oxfmt", "prettierd", stop_after_first = true },
     ["sh"] = { "shfmt" },
