@@ -5,6 +5,7 @@ import { rowKey, rowName } from "./data.js";
 import { commitDetails, firstParents, HEIGHT, history, laneX, layout, PAGE } from "./history.js";
 import { Avatars } from "./avatars.js";
 
+export const SHA = 64;
 const LABELS = 264;
 const AUTHOR = 150;
 const DATE = 116;
@@ -218,7 +219,7 @@ export class Graph {
 
   click(sha, cx) {
     this.handle.focus();
-    let x = this.pressX - this.width;
+    let x = this.pressX - SHA - this.width;
     for (const label of this.labels(sha, this.pressRefs, this.pressSelected)) {
       if (x >= 0 && x < label.width && label.ref) {
         const remote = label.remotes.find((r) => rowKey(r) === (this.pressSelected && rowKey(this.pressSelected))) ?? label.remotes[0];
@@ -263,6 +264,8 @@ export class Graph {
       .bg(this.cursor === row.sha ? t.selected : selected ? t.hover : "#00000000")
       .role("list_box_option").aria_selected(this.cursor === row.sha)
       .accessibility_label(`${row.subject}; ${this.refsAt(row.sha).map(rowName).join(", ")}; ${row.author}; ${ago(row.date)}; ${row.sha}`)
+      .child(div().flex_none().w(SHA).pl(10).font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
+        .text_color(related ? t.muted : t.dim).tooltip(row.sha).child(row.sha.slice(0, 7)))
       .child(lines).child(labels)
       .child(div().flex_1().min_w(0).pr(12).truncate().text_size(12).text_color(related ? t.foreground : t.muted).child(row.subject))
       .child(this.authorCell(row, palette, t))
@@ -288,7 +291,7 @@ export class Graph {
     const rows = this.rows;
     // A background refresh keeps the old graph on screen with no notice.
     const busy = this.loading && !this.refreshing;
-    const totalWidth = Math.max(620, this.width + LABELS + 240 + AUTHOR + DATE);
+    const totalWidth = Math.max(620, SHA + this.width + LABELS + 240 + AUTHOR + DATE);
     const list = div().flex_1().min_h(0).relative().overflow_x_scrollbar()
       .child(v_flex().w_full().min_w(totalWidth).h_full().relative()
         .on_mouse_down("left", (e) => {

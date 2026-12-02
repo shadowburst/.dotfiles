@@ -862,7 +862,7 @@ try {
   g.configure(fixtureRoot, refs.rows, mainRef, graphCx, false);
   assert.equal(scrollTarget, oldScroll, "A badge refresh does not reset manual scrolling");
   g.pressRefs = g.refs; g.pressSelected = g.selected;
-  g.pressX = g.width + 28;
+  g.pressX = graph.namespace.SHA + g.width + 28;
   g.click(m, graphCx);
   assert.equal(selectedRef, rowKey(refs.rows.find((r) => rowRef(r) === "refs/remotes/origin/main")), "Clicking the remote label selects that exact remote row");
   const remote = refs.rows.find((r) => rowRef(r) === "refs/remotes/origin/feature");
