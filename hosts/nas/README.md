@@ -70,20 +70,32 @@ and supplies host/hardware settings.
    already exists; existing users and passwords are preserved. The old
    `/etc/nas/nextcloud-admin-password` file is no longer used.
 
+6. In the [Tailscale DNS settings](https://login.tailscale.com/admin/dns),
+   enable **HTTPS Certificates**. The NAS's full DNS name will appear in public
+   certificate logs, but access stays within the tailnet. Then run this once on
+   the NAS:
+
+   ```sh
+   sudo tailscale serve --bg http://127.0.0.1:80
+   ```
+
+   Tailscale Serve keeps this setting across reboots and renews the certificate.
+   Do not use Tailscale Funnel.
+
 ## Access
 
 From a device on the same tailnet:
 
 | Application | URL |
 | --- | --- |
-| Nextcloud / WebDAV | http://nas |
+| Nextcloud / WebDAV | https://nas.tailb8a368.ts.net |
 | Immich | http://nas:2283 |
 | Jellyfin | http://nas:8096 |
 | Transmission | http://nas:9091/transmission/web/ |
 
-These are HTTP **inside Tailscale's encrypted tunnel**, not public HTTPS.
-The node's full `nas.<tailnet>.ts.net` name also works. Do not forward these ports
-on your router. Application TCP ports are allowed only on `tailscale0`; SSH
+Nextcloud also keeps `http://nas` for existing clients. The HTTP URLs use
+Tailscale's encrypted tunnel. Do not forward these ports on your router.
+Application TCP ports are allowed only on `tailscale0`; SSH
 follows the existing Tailscale configuration. Restrict tailnet ACLs to intended
 users. Register the initial Immich and Jellyfin administrator accounts before
 giving anyone else access. Transmission uses username `pbaudry` and its JSON
@@ -123,6 +135,15 @@ On the NAS:
 
 ```sh
 systemctl status nextcloud-setup immich-server jellyfin transmission
+tailscale serve status
+```
+
+From a device on the tailnet, check HTTPS and the CalDAV redirect. The
+`Location` header should point to `/remote.php/dav/`, not to an HTTP URL.
+
+```sh
+curl -fsS https://nas.tailb8a368.ts.net/status.php
+curl -fsSI https://nas.tailb8a368.ts.net/.well-known/caldav
 ```
 
 **Backups are deferred, not provided.** Before trusting this with irreplaceable

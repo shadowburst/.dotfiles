@@ -1,7 +1,9 @@
-_:
-{
+_: {
   flake.nixosModules.nas =
     { pkgs, ... }:
+    let
+      tailnetHost = "nas.tailb8a368.ts.net";
+    in
     {
       services.nextcloud = {
         enable = true;
@@ -15,10 +17,17 @@ _:
           dbtype = "pgsql";
         };
         settings = {
-          trusted_domains = [ "nas.*.ts.net" ];
+          trusted_domains = [ tailnetHost ];
+          trusted_proxies = [ "127.0.0.1" ];
+          "overwrite.cli.url" = "https://${tailnetHost}";
           default_phone_region = "FR";
           maintenance_window_start = 3;
         };
+      };
+
+      services.nginx.virtualHosts.nas = {
+        serverAliases = [ tailnetHost ];
+        extraConfig = "absolute_redirect off;";
       };
 
       networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 80 ];
