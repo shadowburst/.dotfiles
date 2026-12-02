@@ -8,8 +8,8 @@
 // the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua). The
 // Commit view shows the same Changes list beside the message,
 // P pushes it (a rejected push asks for a force push with lease), c opens the
-// Commit view (all changes; its Generate button writes the message with `textgen`, as
-// Neovim does), and Tab moves keyboard focus.
+// Commit view (all changes; its Generate button writes the message with `textgen`),
+// and Tab moves keyboard focus.
 //
 // New queues setup and naming in herdr-core; Tasks opens the ready agent on request.
 // Remove and Adopt are background tasks too: the popup goes back to the list, and the task's
@@ -362,7 +362,7 @@ export default class Worktrees extends View {
     cx.notify();
   }
 
-  // Writes the message from the worktree's changes with `textgen` (as Neovim's AI commit).
+  // Writes the message from the worktree's changes with `textgen`.
   generateMessage(cx) {
     const r = this.sel, repo = this.repo;
     if (this.view !== "commit" || this.generating || this.busy || refusal(r, "commit")) return;

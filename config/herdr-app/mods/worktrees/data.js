@@ -265,7 +265,7 @@ export async function push(repo, row, on, force = false) {
   return { ...r, rejected: !r.ok && /\[rejected\]|non-fast-forward|fetch first/.test(r.err) };
 }
 
-// The Neovim AI commit prompt (config/neovim/plugin/50-neogit.lua).
+// The prompt that asks `textgen` for a commit message.
 export const COMMIT_PROMPT = `Write a git commit message for the staged diff below. Reply with the message only, without code fences.
 Use this format:
 
@@ -296,7 +296,7 @@ git diff --cached --no-color --no-ext-diff "$@"`;
 
 export const commitDiff = (path, on) => diffAll(path, [], on);
 
-// A commit message from `textgen`, as Neovim's AI commit writes it.
+// A commit message from `textgen`.
 export async function generateCommit(path, on) {
   const diff = await commitDiff(path, on);
   if (!diff.ok) return { ok: false, err: diff.err || "Cannot read the changes." };

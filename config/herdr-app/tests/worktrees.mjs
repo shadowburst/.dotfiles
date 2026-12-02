@@ -1195,7 +1195,7 @@ try {
   assert(diff.out.includes("a changed") && diff.out.includes("new.txt"), "The AI diff has every change");
   assert.equal(fg("diff", "--cached", "--name-only"), "", "The AI diff does not stage");
 
-  // textgen gets the Neovim prompt on stdin; the code fence is removed.
+  // textgen gets the commit prompt on stdin; the code fence is removed.
   const bin = `${fixtureRoot}/bin`;
   spawnSync("mkdir", [bin]);
   await writeFile(`${bin}/textgen`, `#!/bin/sh\ncat > "${fixtureRoot}/prompt.txt"\nprintf '\`\`\`\\nfeat(a): change a\\n\\nAdd new.\\n\`\`\`\\n'\n`, { mode: 0o755 });
