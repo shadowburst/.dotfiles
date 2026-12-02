@@ -103,7 +103,7 @@
                 "pane": {
                   "header": {
                     "content": {
-                      "mod": "pane-agents"
+                      "mod": "pane"
                     },
                     "reveal": "always",
                     "height": 30,
@@ -133,27 +133,6 @@
                   "type": "stack",
                   "children": [
                     {
-                      "id": "files",
-                      "type": "block",
-                      "content": {
-                        "mod": "files"
-                      }
-                    },
-                    {
-                      "id": "changes",
-                      "type": "block",
-                      "content": {
-                        "mod": "changes"
-                      }
-                    },
-                    {
-                      "id": "tasks",
-                      "type": "block",
-                      "content": {
-                        "mod": "tasks"
-                      }
-                    },
-                    {
                       "id": "automations",
                       "type": "block",
                       "content": {
@@ -161,7 +140,7 @@
                       }
                     }
                   ],
-                  "active": "files"
+                  "active": "automations"
                 }
               ],
               "size": {
@@ -211,20 +190,9 @@
       "align": "end"
     },
     {
-      "id": "pane-agents-poll",
+      "id": "shells-poll",
       "content": {
-        "mod": "pane-agents",
-        "props": {
-          "poll": true
-        }
-      },
-      "edge": "bottom",
-      "align": "end"
-    },
-    {
-      "id": "tasks-poll",
-      "content": {
-        "mod": "tasks",
+        "mod": "shells",
         "props": {
           "poll": true
         }

@@ -1,37 +1,19 @@
-import { hc, setShared, shared } from "herdr";
 import { rowName } from "./data.js";
+import { Job } from "./job.js";
 
-// Removal and adoption are background tasks: the Tasks panel lists them, and
-// their Open button shows this popup again, following the task (props.task).
-// `after` holds app commands; the tabs mod runs them once if the task succeeds.
-async function startTask(kind, title, argv, repo, after, props) {
-  const labels = { "task.kind": kind, "task.title": title, "task.state": "running" };
-  const result = await hc(["run", ...(repo.machine ? ["--on", repo.machine] : []), "--bg", "--json", "--outlive-parent", "--no-notify",
-    "--name", `${kind}-${Date.now().toString(36)}`, "--cwd", repo.root,
-    ...Object.entries(labels).flatMap(([k, v]) => ["--label", `${k}=${v}`]), "--", ...argv]);
-  if (result.code !== 0) throw new Error(result.stderr || result.stdout || "Cannot start the task.");
-  let started;
-  try { started = JSON.parse(result.stdout); } catch {}
-  if (!started?.address) throw new Error("Cannot start the task.");
-  const address = repo.machine && !started.address.startsWith(`${repo.machine}/`) ? `${repo.machine}/${started.address}` : started.address;
-  setShared("tasks.records", { ...(shared("tasks.records") || {}), [address]: {
-    address, created_ms: Date.now(), state: "live", labels, onSuccess: after,
-    overlay: { mod: "worktrees", kind: "dialog", width: 0.9, height: 0.8,
-      props: { task: address, folder: repo.root, machine: repo.machine ?? null, ...props } },
-  } });
-  return address;
-}
+// Removal and adoption are tasks; `after` runs once if the task succeeds.
+const startTask = (kind, title, argv, repo, after, space) => Job.start({ kind, title, argv, repo, after, space });
 
 // A remote row deletes only the branch on its remote. wt never touches remotes,
 // so removing a worktree and its local branch leaves the remote branch alone.
-export function startRemoval(r, repo, removeBranch, after) {
+export function startRemoval(r, repo, removeBranch, after, space) {
   const argv = r.remote
     ? ["git", "-C", repo.root, "push", r.remote, "--delete", r.branch]
     : ["wt", "-C", repo.root, "remove", r.branch, "--yes", "--foreground"];
   if (!r.remote && r.dirty) argv.push("--force");
   if (!r.remote && (removeBranch || (!r.path && !r.merged))) argv.push("--force-delete");
   const title = `${r.remote ? "Delete remote branch" : "Remove worktree"} · ${rowName(r)}`;
-  return startTask("worktree-remove", title, argv, repo, after, { row: r, removeBranch });
+  return startTask("worktree-remove", title, argv, repo, after, space);
 }
 
 // Adopt: the main checkout ($1) takes over the branch ($3) of a worktree ($2).
@@ -58,7 +40,7 @@ if ! git -C "$main" switch "$branch"; then
 fi
 [ -z "$stash" ] || unstash "$main"`;
 
-export function startAdoption(r, repo, mainPath, after) {
+export function startAdoption(r, repo, mainPath, after, space) {
   const argv = ["sh", "-c", ADOPT_SCRIPT, "sh", mainPath, r.path, r.branch];
-  return startTask("worktree-adopt", `Adopt worktree · ${rowName(r)}`, argv, repo, after, { row: r, adopt: true });
+  return startTask("worktree-adopt", `Adopt worktree · ${rowName(r)}`, argv, repo, after, space);
 }

@@ -3,15 +3,15 @@
 !/.gitignore
 !/sidebar-switch/
 !/space-menu/
-!/pane-agents/
 !/spaces-pr/
 !/t3-inbox/
 !/usage/
-!/worktrees/
+!/git/
 !/tasks/
 !/tabs-tasks/
 !/automations/
 !/history/
+!/shells/
 # Type files the app writes into every mod folder.
 *.d.ts
 jsconfig.json

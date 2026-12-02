@@ -7,14 +7,18 @@ export const AGENT_KINDS = ["claude", "codex", "opencode"];
 export const PREVIEW_MODES = ["graph", "diff", "changes"];
 const DEFAULT_NAMING = ["textgen"];
 
-export async function git(cwd, args, on) {
+// Runs a command and waits for it: { ok, out, err }. Pull, push and commit take another
+// runner of this shape; the popup's runs them as tasks.
+export async function runHere(argv, cwd, on) {
   try {
-    const r = await exec("git", args, { cwd, on });
+    const r = await exec(argv[0], argv.slice(1), { cwd, on });
     return { ok: r.code === 0, out: r.stdout ?? "", err: (r.stderr || r.stdout || "").trim() };
   } catch (e) {
     return { ok: false, out: "", err: String(e) };
   }
 }
+
+export const git = (cwd, args, on) => runHere(["git", ...args], cwd, on);
 
 // worktrees.json, written by Nix: { naming_command, agents: { kind: { models, efforts } },
 // opencode: { providers } }. The first value of each list is the default. OpenCode's
@@ -229,7 +233,7 @@ export async function diffBase(repo, def, row, on) {
 // Updates a branch from its upstream: `git pull` in its worktree, else a fast-forward fetch.
 // Without upstream, it uses the branch of the same name on the push remote (else origin),
 // and that branch becomes the upstream, as push does.
-export async function pull(repo, row, on) {
+export async function pull(repo, row, on, run = (argv, cwd) => runHere(argv, cwd, on)) {
   const config = async (key) => (await git(repo, ["config", "--get", key], on)).out.trim();
   let [remote, merge] = await Promise.all([config(`branch.${row.branch}.remote`), config(`branch.${row.branch}.merge`)]);
   const tracked = Boolean(remote && merge);
@@ -239,28 +243,29 @@ export async function pull(repo, row, on) {
     const known = await git(repo, ["show-ref", "--verify", "--quiet", `refs/remotes/${remote}/${row.branch}`], on);
     if (!known.ok) return { ok: false, out: "", err: `${row.branch} has no upstream, and ${remote} has no ${row.branch} branch. Push it first.` };
   }
-  const r = row.path
-    ? await git(row.path, tracked ? ["pull"] : ["pull", remote, merge], on)
-    : await git(repo, ["fetch", remote, `${merge}:refs/heads/${row.branch}`], on);
-  if (r.ok && !tracked) await git(repo, ["branch", `--set-upstream-to=${remote}/${row.branch}`, row.branch], on);
-  return r;
+  const step = row.path
+    ? ["git", "pull", ...(tracked ? [] : [remote, merge])]
+    : ["git", "fetch", remote, `${merge}:refs/heads/${row.branch}`];
+  if (tracked) return run(step, row.path || repo);
+  // One command, so the upstream is set even when nobody waits for the pull.
+  return run(["sh", "-c", 'b=$1 u=$2; shift 2; "$@" && git branch --set-upstream-to="$u" "$b"', "sh", row.branch, `${remote}/${row.branch}`, ...step], row.path || repo);
 }
 
 // Sends a branch to its upstream. Without one, it goes to origin (else the only remote)
 // and becomes the upstream. `rejected`: the remote has commits that the branch does not
 // have, so only a force push can replace them.
-export async function push(repo, row, on, force = false) {
+export async function push(repo, row, on, force = false, run = (argv, cwd) => runHere(argv, cwd, on)) {
   const cwd = row.path || repo;
   const config = async (key) => (await git(repo, ["config", "--get", `branch.${row.branch}.${key}`], on)).out.trim();
   const [remote, merge] = await Promise.all([config("remote"), config("merge")]);
   const lease = force ? ["--force-with-lease"] : [];
   let r;
-  if (remote && merge) r = await git(cwd, ["push", ...lease, remote, `refs/heads/${row.branch}:${merge}`], on);
+  if (remote && merge) r = await run(["git", "push", ...lease, remote, `refs/heads/${row.branch}:${merge}`], cwd);
   else {
     const remotes = (await git(repo, ["remote"], on)).out.split("\n").filter(Boolean);
     const to = remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : "";
     if (!to) return { ok: false, out: "", err: remotes.length ? `${row.branch} has no upstream, and there is no origin remote.` : "This repository has no remote." };
-    r = await git(cwd, ["push", ...lease, "--set-upstream", to, `refs/heads/${row.branch}:refs/heads/${row.branch}`], on);
+    r = await run(["git", "push", ...lease, "--set-upstream", to, `refs/heads/${row.branch}:refs/heads/${row.branch}`], cwd);
   }
   return { ...r, rejected: !r.ok && /\[rejected\]|non-fast-forward|fetch first/.test(r.err) };
 }
@@ -314,10 +319,8 @@ export async function generateCommit(path, on) {
 }
 
 // Commits every change in a worktree (`git add -A`).
-export async function commit(path, message, on) {
-  const add = await git(path, ["add", "-A"], on);
-  if (!add.ok) return add;
-  return git(path, ["commit", "-m", message], on);
+export function commit(path, message, on, run = (argv, cwd) => runHere(argv, cwd, on)) {
+  return run(["sh", "-c", 'git add -A && git commit -m "$1"', "sh", message], path);
 }
 
 // The files of `git diff --raw --numstat -z --no-abbrev`: status letter, path (and
@@ -362,7 +365,7 @@ export async function loadPreview(repo, def, row, mode, on) {
 // Both sides of a file and CodeDiff's changes between them, as side-by-side rows.
 // codediff.lua runs codediff.nvim's engine in a headless Neovim on the target machine.
 export async function loadFileDiff(cwd, file, on) {
-  const source = await readTextFile(`${appHome()}/mods/worktrees/codediff.lua`);
+  const source = await readTextFile(`${appHome()}/mods/git/codediff.lua`);
   const script = `f=$(mktemp) && printf '%s' "$1" > "$f" || exit 1
 VSCODE_DIFF_NO_AUTO_INSTALL=1 nvim -u NONE -i NONE -l "$f" "$2" "$3"; code=$?
 rm -f "$f"; exit $code`;

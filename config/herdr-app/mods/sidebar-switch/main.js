@@ -1,8 +1,7 @@
 // The header of the sidebar stack: Spaces or Inbox, one click or key apart.
 // Key commands: "sidebar" switches the stack, "left" / "right" go to Spaces /
 // Inbox (no wrap), "next" / "prev" go to the next or previous space, or agent
-// while the Inbox shows (alt+tab; the props.keys copy), "changes" shows or hides the
-// Changes panel (one key, as the TUI's review pane). Spaces cycle among those
+// while the Inbox shows (alt+tab; the props.keys copy). Spaces cycle among those
 // the spaces sidebar shows ("spaces-pr.visible"), not the ones it folds away.
 
 import { View, div, svg } from "gpui-kit";
@@ -39,14 +38,6 @@ function show(child) {
   run("layout.select", { stack: STACK, child });
 }
 
-function toggleChanges() {
-  const panel = find(layout(), "panel");
-  const body = find(layout(), "panel-body");
-  if (panel && !panel.hidden && body?.active === "changes") return run("layout.hide", { id: "panel" });
-  run("layout.select", { stack: "panel-body", child: "changes" });
-  run("layout.show", { id: "panel" });
-}
-
 export default class SidebarSwitch extends View {
   init(_props, cx) {
     // The copy with props.keys floats over the whole window and draws nothing:
@@ -64,7 +55,6 @@ export default class SidebarSwitch extends View {
         // Spaces is on the left, Inbox on the right: no wrap at either end.
         else if (command === "left") show("lists");
         else if (command === "right") show("inbox");
-        else if (command === "changes") toggleChanges();
         cx.notify();
       }
     });

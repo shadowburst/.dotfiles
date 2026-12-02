@@ -212,7 +212,7 @@ for (const state of ["OPEN", "MERGED", "CLOSED"]) {
     assert(nodes(badge).some(n => n.kind === "mods/workspace-chrome/check.svg"), "Keep review status marks");
   }
 }
-// The space menu: worktree items open the worktrees popup (wt), never Herdr's git dialog.
+// The space menu: worktree items open the Git popup (wt), never Herdr's own git dialog.
 const menuModule = new vm.SourceTextModule(await readFile(new URL("../mods/space-menu/main.js", import.meta.url), "utf8"), { context });
 await menuModule.link(name => ({ "gpui-kit": kit, "gpui-base": base, herdr })[name]);
 await menuModule.evaluate();
@@ -222,7 +222,7 @@ assert.deepEqual(labels("main"), ["Rename", "New worktree", "Open worktree", "Cl
 assert.deepEqual(labels("linked"), ["Rename", "New worktree", "Open worktree", "Remove worktree", "Close"]);
 overlays.length = 0;
 for (const item of menuModule.namespace.items({ id: "root", git: "linked" })) if (item.label.includes("worktree")) item.act();
-assert.deepEqual(overlays.map(o => [o.mod, o.props.space, o.props.action]), [["worktrees", "root", "new"], ["worktrees", "root", "open"], ["worktrees", "root", "remove"]]);
+assert.deepEqual(overlays.map(o => [o.mod, o.props.space, o.props.action]), [["git", "root", "new"], ["git", "root", "open"], ["git", "root", "remove"]]);
 for (const [g, git] of [[{ linked: true }, "linked"], [{ linked: false }, "main"], [null, null]]) {
   overlays.length = 0;
   const menuView = new Spaces();

@@ -1,5 +1,5 @@
 // A space's context menu: props { id, git: "main" | "linked" | null }.
-// As Herdr's `menu`, but its worktree items open the worktrees popup, which uses wt;
+// As Herdr's `menu`, but its worktree items open the Git popup, which uses wt;
 // Herdr's open its `worktree` dialog, which runs git directly and skips the wt hooks.
 // ↑/↓ move, Enter runs, Esc closes.
 
@@ -10,7 +10,7 @@ import { closeOverlay, openOverlay, props, run, theme } from "herdr";
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 
 export function items({ id, git }) {
-  const worktrees = (action) => () => openOverlay({ mod: "worktrees", kind: "dialog", width: 0.9, height: 0.8, props: { space: id, action } });
+  const worktrees = (action) => () => openOverlay({ mod: "git", kind: "dialog", width: 0.9, height: 0.8, props: { space: id, action } });
   return [
     { label: "Rename", icon: "square-pen", act: () => run("space.rename", { id }) },
     ...(git ? [

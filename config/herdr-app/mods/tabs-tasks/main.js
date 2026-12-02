@@ -18,9 +18,11 @@ function statusMark(t, status) {
   return null;
 }
 
-// What ended in a panel since it was last open: shared "<panel>.ended", "done" or "blocked" (failed).
-const PANELS = ["tasks", "automations"];
+// What ended since it was last open: shared "<id>.ended", "done" or "blocked" (failed).
+// The Shells dialog clears its own ("tasks.ended") when it opens.
+const PANELS = ["automations"];
 const openPanel = (panel, body) => (panel && !panel.hidden ? body?.active ?? null : null);
+const QUIET_GRACE_MS = 10000;
 
 export default class Tabs extends View {
   init(_props, cx) {
@@ -63,18 +65,36 @@ export default class Tabs extends View {
           const labels = task.labels || {};
           if (!labels["task.kind"] || this.taskSeen[task.address] || (!["ready", "failed"].includes(labels["task.state"]) && task.state !== "finished")) continue;
           const failed = labels["task.state"] === "failed" || (task.state === "finished" && task.exit_code !== 0);
-          this.taskSeen[task.address] = true;
+          // A quiet task (task.quiet, e.g. a Git popup action) has no Tasks entry of its own:
+          // no mark on its button, and a notification only if it fails.
+          const quiet = Boolean(labels["task.quiet"]);
+          this.taskSeen[task.address] = quiet ? Date.now() : true;
           localStorage.setItem("task-notices", JSON.stringify(this.taskSeen));
-          if (failed || !shared("tasks.ended")) setShared("tasks.ended", failed ? "blocked" : "done");
+          if (!quiet && (failed || !shared("tasks.ended"))) setShared("tasks.ended", failed ? "blocked" : "done");
           // A launcher's follow-up commands (e.g. close the removed worktree's spaces) run once, on success.
           if (task.onSuccess) {
             if (!failed) for (const c of task.onSuccess) run(c.name, c.args);
             const { onSuccess: _done, ...rest } = task;
             setShared("tasks.records", { ...(shared("tasks.records") || {}), [task.address]: rest });
           }
-          notify({ title: failed ? "Background task failed" : "Background task ready",
-            body: labels["task.error"] || labels["task.warning"] || labels["task.branch"] || labels["task.title"] || task.name || "Background task", level: failed ? "error" : "info",
+          if (quiet && !failed) continue;
+          notify({ title: failed ? "Task failed" : "Task ready",
+            body: labels["task.error"] || labels["task.warning"] || labels["task.branch"] || labels["task.title"] || task.name || "Task", level: failed ? "error" : "info",
             ...(task.state !== "finished" ? { action: { name: "terminal.peek", args: { terminal: task.address } } } : {}) });
+        }
+        // A quiet task leaves nothing behind: once a popup that follows it has had time to
+        // read how it ended, its finished terminal and its record go.
+        for (const task of Object.values(shared("tasks.records") || {})) {
+          const seen = this.taskSeen[task.address];
+          if (!task.labels?.["task.quiet"] || typeof seen !== "number" || Date.now() - seen < QUIET_GRACE_MS) continue;
+          const removed = await hc(["rm", task.address]);
+          const { [task.address]: _gone, ...rest } = shared("tasks.records") || {};
+          setShared("tasks.records", rest);
+          // 3: not found, already gone. Otherwise the terminal comes back as a record and is removed again.
+          if (removed.code === 0 || removed.code === 3) {
+            delete this.taskSeen[task.address];
+            localStorage.setItem("task-notices", JSON.stringify(this.taskSeen));
+          }
         }
       } finally {
         this.syncingTasks = false;
@@ -141,8 +161,16 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "tasks", "automations"];
-    const running = Object.values(shared("tasks.records") || {}).filter((task) => !["ready", "failed"].includes(task.labels["task.state"]) && task.state !== "finished").length;
+    // The only panel: Herdr's Files and Changes are not in this layout (the Git popup shows the changes).
+    const enabled = ["automations"];
+    // What Shells lists as in progress: sub-agents at work (OpenCode's too) and running tasks.
+    // A plain program (a dev server) runs all the time: it is no progress.
+    const placed = new Set(panes().map((p) => p.terminal));
+    const loose = terminals().filter((x) => x.state === "live" && !placed.has(x.address) && !x.labels?.["shells.session"]);
+    const children = shared("shells.children") ?? [];
+    const running = loose.filter((x) => x.status === "working" || (x.status == null && x.labels?.["task.kind"] && !["ready", "failed"].includes(x.labels["task.state"]))).length
+      + children.filter((c) => c.status === "working").length;
+    const waiting = loose.filter((x) => ["blocked", "error"].includes(x.status)).length + children.filter((c) => c.status === "blocked").length;
     // A prompt's run has a runner and an agent; the agent can also work after its run ended.
     const automations = terminals().filter((x) => x.state !== "finished" && (x.labels?.["automation.id"]
       || (x.labels?.["automation.agent"] && !x.labels["herdr.space"] && ["working", "blocked"].includes(x.status))));
@@ -170,14 +198,19 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label)
         .when(Boolean(status), el => el.accessibility_label(`${label}: ${words}`).tooltip(words).child(statusMark(t, status)));
     };
+    // Shells is a dialog, not a panel: the button opens it (or closes it when open).
+    const shellsButton = ({ status, words }) => h_flex().id("shells").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
+      .text_size(12).bg(shared("shells.overlay") ? t.selected : t.chrome).text_color(shared("shells.overlay") ? t.foreground : t.muted)
+      .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+      .on_click(() => run("mod.open", { name: "shells" }))
+      .child(svg("mods/workspace-chrome/terminal.svg").size(14)).child("Shells")
+      .when(Boolean(status), el => el.accessibility_label(`Shells: ${words}`).tooltip(words).child(statusMark(t, status)));
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
-      .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .child(panelButton("tasks", "Tasks", "mods/workspace-chrome/layers.svg", state("tasks", running)))
+      .child(shellsButton(state("tasks", running, waiting)))
       .child(panelButton("automations", "Automations", "mods/automations/timer.svg", state("automations", active - asking, asking)))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-tasks/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-tasks/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))

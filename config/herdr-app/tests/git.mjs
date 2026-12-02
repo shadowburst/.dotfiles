@@ -1,4 +1,4 @@
-// Run: node --experimental-vm-modules config/herdr-app/tests/worktrees.mjs
+// Run: node --experimental-vm-modules config/herdr-app/tests/git.mjs
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -17,7 +17,9 @@ const execCalls = [];
 const hcCalls = [];
 const testShared = {};
 const overlays = [];
+const closedOverlays = [];
 const watched = [];
+const ranTasks = {};
 let watchCode = 0;
 let draftWrites = 0;
 const context = vm.createContext({ console, localStorage: { getItem() { return null; }, setItem(key) { if (key === "draft") draftWrites++; }, removeItem() {} } });
@@ -51,16 +53,30 @@ const base = module({ ...Object.fromEntries([
   Button: { new(id) { const record = { button: true }; buttons.set(id, record); return element(record); } },
   Scrollbar: { vertical: element },
   v_virtual_list(id, count, sizes, key, render) { virtualLists++; const record = { count, sizes, key, render }; lists.set(id, record); return element(record); },
-  InputState: { new: state }, TextareaState: { new: state }, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) } });
+  InputState: { new: state }, TextareaState: { new: state }, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) },
+  ScrollHandle: { new: () => ({ scroll_to_item() {} }) } });
 const herdr = module({
   agents() { return testAgents; }, appHome() { return "/config/herdr-app"; }, home() { return "/home/test"; }, panes() { return testPanes; },
   terminals() { return testTerminals; }, notify(notice) { taskNotices.push(notice); },
-  async readTextFile(path) { for (const name of ["create.py", "codediff.lua"]) if (path.endsWith(`/${name}`)) return readFile(new URL(`../mods/worktrees/${name}`, import.meta.url), "utf8"); }, spaces() { return testSpaces; },
-  closeOverlay() {}, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return {}; },
+  async readTextFile(path) { for (const name of ["create.py", "codediff.lua"]) if (path.endsWith(`/${name}`)) return readFile(new URL(`../mods/git/${name}`, import.meta.url), "utf8"); }, spaces() { return testSpaces; },
+  closeOverlay(id) { closedOverlays.push(id); }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return {}; },
   shared(key) { return testShared[key]; }, setShared(key, value) { testShared[key] = value; },
-  machines() { return []; }, openOverlay(spec) { overlays.push(spec); }, async hc(args) {
+  machines() { return []; }, openOverlay(spec) { overlays.push(spec); return `o${overlays.length}`; }, async hc(args) {
     hcCalls.push(Array.from(args));
-    if (args[0] === "run") return failTaskStart ? { code: 1, stdout: "", stderr: "Cannot start test worker" } : { code: 0, stdout: JSON.stringify({ address: "t99" }) };
+    if (args[0] === "run") {
+      if (failTaskStart) return { code: 1, stdout: "", stderr: "Cannot start test worker" };
+      // In a fixture repository the task's command really runs; its output is what the task shows.
+      const cwd = args[args.indexOf("--cwd") + 1], argv = args.slice(args.indexOf("--") + 1);
+      if (fixtureRoot && cwd?.startsWith(fixtureRoot)) {
+        const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", env: gitEnv });
+        const address = `job-${Object.keys(ranTasks).length + 1}`;
+        ranTasks[address] = { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+        return { code: 0, stdout: JSON.stringify({ address }) };
+      }
+      const viewer = args.find((arg) => String(arg).startsWith("shells.session="));
+      if (viewer) return { code: 0, stdout: JSON.stringify({ address: `v-${viewer.split("=")[1]}` }) };
+      return { code: 0, stdout: JSON.stringify({ address: "t99" }) };
+    }
     if (args[0] === "get") return { code: 0, stdout: JSON.stringify(taskFinalStates[args[1]] || { state: "finished", exit_code: 0 }) };
     return { code: 0, stdout: "done\n" };
   }, watchFolder() {}, window() {}, layout() { return testLayout; },
@@ -99,28 +115,33 @@ const herdr = module({
     return { code: 0, stdout: "", stderr: "" };
   },
 });
-const job = module({ Job: { async run(cwd, argv, onLines, on) {
-  jobs.push({ cwd, argv, on });
-  onLines(["Setting up…"]);
-  return 0;
+const realJob = new vm.SourceTextModule(await readFile(new URL("../mods/git/job.js", import.meta.url), "utf8"), { context });
+await realJob.link(() => herdr); await realJob.evaluate();
+const job = module({ Job: { async start(spec) {
+  jobs.push(spec);
+  return realJob.namespace.Job.start(spec);
 }, async watch(t, onLines) {
+  if (ranTasks[t]) {
+    onLines(ranTasks[t].out.split("\n"));
+    return ranTasks[t].code;
+  }
   watched.push(t);
   onLines(["Removing…"]);
   return watchCode;
 } } });
-const data = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/data.js", import.meta.url), "utf8"), { context });
+const data = new vm.SourceTextModule(await readFile(new URL("../mods/git/data.js", import.meta.url), "utf8"), { context });
 await data.link(() => herdr);
-const history = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/history.js", import.meta.url), "utf8"), { context });
+const history = new vm.SourceTextModule(await readFile(new URL("../mods/git/history.js", import.meta.url), "utf8"), { context });
 await history.link(() => data);
-const avatars = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/avatars.js", import.meta.url), "utf8"), { context });
+const avatars = new vm.SourceTextModule(await readFile(new URL("../mods/git/avatars.js", import.meta.url), "utf8"), { context });
 await avatars.link((name) => ({ herdr, "fs/promises": module({ async exists() { return false; } }) })[name]);
-const graph = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/graph.js", import.meta.url), "utf8"), { context });
+const graph = new vm.SourceTextModule(await readFile(new URL("../mods/git/graph.js", import.meta.url), "utf8"), { context });
 await graph.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./history.js": history, "./avatars.js": avatars })[name]);
-const creation = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/create.js", import.meta.url), "utf8"), { context });
+const creation = new vm.SourceTextModule(await readFile(new URL("../mods/git/create.js", import.meta.url), "utf8"), { context });
 await creation.link((name) => ({ herdr, "./data.js": data })[name]);
-const removal = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/remove.js", import.meta.url), "utf8"), { context });
-await removal.link((name) => ({ herdr, "./data.js": data })[name]);
-const main = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/main.js", import.meta.url), "utf8"), { context });
+const removal = new vm.SourceTextModule(await readFile(new URL("../mods/git/remove.js", import.meta.url), "utf8"), { context });
+await removal.link((name) => ({ herdr, "./data.js": data, "./job.js": job })[name]);
+const main = new vm.SourceTextModule(await readFile(new URL("../mods/git/main.js", import.meta.url), "utf8"), { context });
 await main.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal })[name]);
 await main.evaluate();
 
@@ -306,12 +327,15 @@ assert(!calls.some((c) => ["space.new", "tab.new"].includes(c.command)));
 assert(execCalls.every((c) => c.on === "server"), "Git and the private task file stay on the target machine");
 assert(hcCalls.at(-1).includes("/home/test/.cache/herdr-worktrees/task-abc"));
 
-const realJob = new vm.SourceTextModule(await readFile(new URL("../mods/worktrees/job.js", import.meta.url), "utf8"), { context });
-await realJob.link(() => herdr); await realJob.evaluate();
 hcCalls.length = 0;
-assert.equal(await realJob.namespace.Job.run("/repo", ["wt", "switch", "topic"], () => {}, "server"), 0);
+const started = await realJob.namespace.Job.start({ kind: "worktree-test", title: "Test", argv: ["wt", "switch", "topic"], repo: { root: "/repo", machine: "server" }, space: "sp-repo" });
+assert(hcCalls[0].includes("shells.space=sp-repo"), "Shells lists a popup action under the space it was started from");
+assert.equal(started, "server/t99");
 assert.deepEqual(hcCalls[0].slice(0, 3), ["run", "--on", "server"]);
-assert(hcCalls.slice(1).every((args) => args[1] === "server/t99"), "Wait, get, read and cleanup use the qualified remote terminal address");
+assert(hcCalls[0].includes("--outlive-parent"), "A popup action survives the popup and the window closing");
+assert(hcCalls[0].includes("task.quiet=1"), "A popup action stays out of the Tasks list");
+assert.equal(await realJob.namespace.Job.watch(started, () => {}), 0);
+assert(hcCalls.slice(1).every((args) => args[1] === "server/t99"), "Wait, get and read use the qualified remote terminal address");
 
 testSpaces.push({ id: "remote-same-path", machine: "server", tabs: [{ id: "server/tab" }], folder: "/repo" });
 testPanes.push({ pane: "server/pane", tab: "server/tab", cwd: "/repo" });
@@ -329,7 +353,9 @@ assert.equal(namingTask.on, "server");
 assert.deepEqual(JSON.parse(namingTask.args.at(-1)).naming, ["textgen"], "Do not send a local Nix store path to another machine");
 Object.assign(workspaceView, { view: "merge", sel: { path: "/worktree", branch: "topic", spaces: [] }, target: state({ value: "main" }), handle, showCheckout() {}, close() {} });
 workspaceView.confirm(workspaceCx); await settleWorkspaces();
-assert.equal(jobs.at(-1).on, "server", "merge runs on the target machine");
+assert.equal(jobs.at(-1).repo.machine, "server", "merge runs on the target machine");
+assert.equal(jobs.at(-1).kind, "worktree-merge");
+assert(jobs.at(-1).after.some((c) => c.name === "space.select" || c.name === "space.new"), "The tabs mod shows the main checkout after a merge, even with the popup closed");
 Object.assign(workspaceView, { view: "remove", sel: { path: "/worktree", branch: "topic", spaces: [] } });
 workspaceView.confirm(workspaceCx); await settleWorkspaces();
 assert.deepEqual(hcCalls.at(-1).slice(0, 3), ["run", "--on", "server"], "remove runs on the target machine");
@@ -950,11 +976,13 @@ try {
   const fetchPopup = new main.namespace.default();
   fetchPopup.repo = { root };
   fetchPopup.reload = async () => {};
-  const beforeFetch = gitCalls.filter((call) => call.args[0] === "fetch").length;
+  const fetchRuns = () => hcCalls.filter((args) => args[0] === "run" && args.includes("task.kind=worktree-fetch"));
+  const beforeFetch = fetchRuns().length;
   fetchPopup.fetchAll(graphCx); fetchPopup.fetchAll(graphCx); await settle();
-  const fetches = gitCalls.filter((call) => call.args[0] === "fetch");
-  assert.equal(fetches.length, beforeFetch + 1, "Ignore repeated Fetch presses while one fetch runs");
-  assert.deepEqual(Array.from(fetches.at(-1).args), ["fetch", "--all", "--prune"]);
+  assert.equal(fetchRuns().length, beforeFetch + 1, "Ignore repeated Fetch presses while one fetch runs");
+  const fetchRun = fetchRuns().at(-1);
+  assert.deepEqual(Array.from(fetchRun.slice(fetchRun.indexOf("--") + 1)), [...realJob.namespace.NO_PROMPTS, "git", "fetch", "--all", "--prune"], "A hidden task never waits for an editor or a password");
+  assert(fetchPopup.ok && /Fetched/.test(fetchPopup.message));
   gitCalls.length = 0;
   g.configure(fixtureRoot, refs.rows, mainRef, graphCx, true, "server"); await settle();
   g.inspect(m, graphCx); await settle();
@@ -1244,6 +1272,7 @@ try {
   assert(popup.ok && /Committed main: feat\(a\): change a/.test(popup.message));
   assert.equal(fg("status", "--porcelain"), "", "Commit takes every change");
   assert.equal(fg("log", "-1", "--format=%B").trim(), "feat(a): change a\n\nAdd new.");
+  assert(hcCalls.some((args) => args[0] === "run" && args.includes("task.kind=worktree-commit")), "Commit runs as a task that outlives the window");
 
   at(other)("pull", "--rebase"); await writeFile(`${other}/c.txt`, "c\n"); at(other)("add", "."); at(other)("commit", "-m", "c"); at(other)("push");
   fg("fetch");
@@ -1257,6 +1286,7 @@ try {
   await settle();
   assert.equal(popup.view, "list");
   assert(popup.ok && /Pushed main/.test(popup.message), popup.message);
+  assert(hcCalls.some((args) => args[0] === "run" && args.includes("task.title=Force push · main")), "Push runs as a task that outlives the window");
   assert.equal(at(remote)("rev-parse", "main"), fg("rev-parse", "main"));
   popup.cursor = 1;
   popup.listKey("P", cx);
@@ -1288,21 +1318,20 @@ try {
   const removeCx = { notify() {}, spawn(fn) { removeTasks.push(fn(removeCx)); } };
   removing.confirm(removeCx);
   await Promise.all(removeTasks.splice(0));
-  assert.equal(jobs.length, 0, "Removal no longer runs inside the popup");
   assert.equal(closed, 0, "The popup stays open once the removal is queued");
   assert.equal(removing.view, "list", "The popup goes back to the list once the removal is queued");
   assert.equal(watched.at(-1), "t99", "The list follows the queued removal");
   watched.length = 0;
   assert.match(removing.message, /Removed topic/, "The list says when the removal ends");
   const run = hcCalls.at(-1);
-  assert(run.includes("--outlive-parent") && run.includes("task.kind=worktree-remove") && run.includes("task.state=running"));
-  assert.deepEqual(Array.from(run.slice(run.indexOf("--") + 1)), ["wt", "-C", "/repo", "remove", "topic", "--yes", "--foreground", "--force-delete"]);
+  assert(run.includes("--outlive-parent") && run.includes("task.kind=worktree-remove") && run.includes("task.state=running") && run.includes("task.quiet=1"));
+  assert(!removing.message.includes("background"), "Status texts do not say where the task runs");
+  assert.deepEqual(Array.from(run.slice(run.indexOf("--") + 4)), ["wt", "-C", "/repo", "remove", "topic", "--yes", "--foreground", "--force-delete"]);
   assert(!calls.some((c) => c.command === "space.close"), "Spaces stay open until wt succeeds");
   const record = testShared["tasks.records"].t99;
   assert.deepEqual(JSON.parse(JSON.stringify(record.onSuccess)), [{ name: "space.select", args: { id: "main-space" } }, { name: "space.close", args: { id: "wt-space", confirmed: true } }],
     "Removing the caller's checkout shows the main checkout, then closes the removed spaces");
-  assert.equal(record.overlay.mod, "worktrees");
-  assert.equal(record.overlay.props.task, "t99");
+  assert(!record.overlay, "A removal is not in the Tasks list, so it has no view to open there");
 
   failTaskStart = true; closed = 0;
   removing.view = "remove";
@@ -1311,25 +1340,14 @@ try {
   failTaskStart = false;
   assert(closed === 0 && removing.failed && /Cannot start test worker/.test(removing.message), "Keep the popup open when the removal cannot start");
 
-  // The task's Open button shows the Remove view again and follows the task.
-  const follower = new main.namespace.default();
-  Object.assign(follower, { repo: { root: "/repo", machine: null }, handle, rows: [], close() { closed++; }, reload() {} });
-  follower.follow(record.overlay.props, removeCx);
-  assert.equal(follower.view, "remove");
-  assert(follower.running && follower.following);
-  closed = 0;
-  follower.escape(removeCx);
-  assert.equal(closed, 1, "Esc hides a followed removal; it goes on in the background");
-  await Promise.all(removeTasks.splice(0));
-  assert.deepEqual(watched, ["t99"]);
-  assert.equal(follower.view, "list", "A successful removal goes back to the list");
-  assert.match(follower.message, /Removed topic/);
-  assert(!calls.some((c) => c.command === "space.close"), "The followed view does not repeat the follow-up commands");
+  // A failed removal says so in the list.
   watchCode = 3;
-  follower.follow(record.overlay.props, removeCx);
+  Object.assign(removing, { view: "remove", failed: false, running: false });
+  removing.confirm(removeCx);
   await Promise.all(removeTasks.splice(0));
   watchCode = 0;
-  assert(follower.failed && /exit code 3/.test(follower.message), "A failed removal stays on the Remove view with its error");
+  assert(!removing.ok && /Cannot remove topic \(exit code 3\): Removing…/.test(removing.message), removing.message);
+  assert(!calls.some((c) => c.command === "space.close"), "The popup does not run the follow-up commands itself");
 
   // A remote row deletes only the branch on its remote; a local removal never pushes.
   assert(!run.includes("push"), "Removing a worktree and its local branch leaves the remote branch alone");
@@ -1339,9 +1357,9 @@ try {
   await Promise.all(removeTasks.splice(0));
   assert(!removing.failed && removing.view === "list", "Removing a remote-only branch is allowed");
   const remoteRun = hcCalls.at(-1);
-  assert.deepEqual(Array.from(remoteRun.slice(remoteRun.indexOf("--") + 1)), ["git", "-C", "/repo", "push", "origin", "--delete", "topic"]);
+  assert.deepEqual(Array.from(remoteRun.slice(remoteRun.indexOf("--") + 4)), ["git", "-C", "/repo", "push", "origin", "--delete", "topic"]);
   assert(remoteRun.includes("task.title=Delete remote branch · origin/topic"));
-  console.log("Worktree removal: background task, follow-up commands, failed start, the followed Remove view, and remote-only branch deletion passed.");
+  console.log("Worktree removal: quiet task, follow-up commands, failed start, failure message, and remote-only branch deletion passed.");
 }
 
 {
@@ -1378,18 +1396,12 @@ try {
   assert.match(adopting.message, /Adopted topic/);
   const run = hcCalls.at(-1);
   assert(run.includes("task.kind=worktree-adopt") && run.includes("task.title=Adopt worktree · topic"));
-  const argv = run.slice(run.indexOf("--") + 1);
+  const argv = run.slice(run.indexOf("--") + 4);
   assert.deepEqual([argv[0], argv[1], ...argv.slice(3)], ["sh", "-c", "sh", "/repo", "/wt", "topic"]);
   const record = testShared["tasks.records"].t99;
   assert.deepEqual(JSON.parse(JSON.stringify(record.onSuccess)), [{ name: "space.new", args: { folder: "/repo", machine: "" } }, { name: "space.close", args: { id: "wt-space", confirmed: true } }],
     "Adopt always shows the main checkout, then closes the worktree's spaces");
-  assert.equal(record.overlay.props.adopt, true);
-  const follower = new main.namespace.default();
-  Object.assign(follower, { repo: { root: "/repo", machine: null }, handle, rows: [], close() {}, reload() {} });
-  follower.follow(record.overlay.props, adoptCx);
-  assert.equal(follower.view, "adopt", "The task's Open button shows the Adopt view");
-  await Promise.all(adoptTasks.splice(0));
-  assert.match(follower.message, /Adopted topic/);
+  assert.equal(record.labels["task.quiet"], "1", "An adoption stays out of the Tasks list");
 
   // The script itself, in real repositories. A small wt stands in for worktrunk.
   const dir = await mkdtemp("/tmp/opencode/herdr-adopt-");
@@ -1434,18 +1446,23 @@ exec git -C "$2" worktree remove "$p"
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-  console.log("Worktree adoption: refusals, a key and Adopt view, background task, follow-up commands, followed view, and the script in real repositories passed.");
+  console.log("Worktree adoption: refusals, a key and Adopt view, quiet task, follow-up commands, and the script in real repositories passed.");
 }
 
-const taskData = new vm.SourceTextModule(await readFile(new URL("../mods/tasks/data.js", import.meta.url), "utf8"), { context });
-await taskData.link(() => herdr);
-const tasksMod = new vm.SourceTextModule(await readFile(new URL("../mods/tasks/main.js", import.meta.url), "utf8"), { context });
-await tasksMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": taskData })[name]);
-await tasksMod.evaluate();
+const shellsChildren = new vm.SourceTextModule(await readFile(new URL("../mods/shells/children.js", import.meta.url), "utf8"), { context });
+await shellsChildren.link(() => herdr);
+const shellsData = new vm.SourceTextModule(await readFile(new URL("../mods/shells/data.js", import.meta.url), "utf8"), { context });
+await shellsData.link((name) => ({ herdr, "./children.js": shellsChildren })[name]);
+const shellsMod = new vm.SourceTextModule(await readFile(new URL("../mods/shells/main.js", import.meta.url), "utf8"), { context });
+await shellsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": shellsData, "./children.js": shellsChildren })[name]);
+await shellsMod.evaluate();
 const tabsMod = new vm.SourceTextModule(await readFile(new URL("../mods/tabs-tasks/main.js", import.meta.url), "utf8"), { context });
 await tabsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr })[name]);
 await tabsMod.evaluate();
+const { shells: shellList, sections: shellSections } = shellsData.namespace;
+const shellKeys = () => Array.from(shellList(), (s) => s.key);
 delete testShared["tasks.records"];
+testPanes = []; testSpaces = []; testAgents = [];
 testTerminals = [
   { address: "running", created_ms: 1, state: "live", labels: { "task.kind": "worktree", "task.state": "running" } },
   { address: "ready", created_ms: 2, state: "live", labels: { "task.kind": "worktree", "task.state": "ready", "task.path": "/new-worktree", "task.branch": "feat/new" } },
@@ -1453,10 +1470,7 @@ testTerminals = [
   { address: "other", created_ms: 4, state: "finished", exit_code: 0, labels: { "task.kind": "build" } },
   { address: "unrelated", created_ms: 5, state: "live", labels: {} },
 ];
-const entries = taskData.namespace.taskEntries();
-assert.equal(entries.length, 4, "Tasks include other job kinds, but not unrelated terminals");
-assert.equal(entries.filter((t) => t.active).length, 1);
-assert(entries.find((t) => t.address === "failed").failed, "A process that exits before updating its label still shows failure");
+assert.deepEqual(shellKeys().sort(), ["ready", "running", "unrelated"], "Shells lists every live terminal without a pane, task or not");
 const taskPolling = [];
 const taskSyncJobs = [];
 const taskSyncCx = { timer: { every(_ms, fn) { taskPolling.push(fn); } }, spawn(fn) { taskSyncJobs.push(fn(taskSyncCx)); } };
@@ -1466,30 +1480,28 @@ testLayout = { children: [testPanel] };
 const taskTabs = new tabsMod.namespace.default();
 taskTabs.init({}, taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
-assert(testPanel.hidden && testPanelBody.active === "files", "Active tasks do not open the Tasks panel");
+assert(testPanel.hidden && testPanelBody.active === "files", "Active tasks do not open a panel");
 calls = [];
 taskPolling[0](taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
-assert.equal(taskNotices.length, 3, "Notify once for each ready or failed task, even with the Tasks panel closed");
+assert.equal(taskNotices.length, 3, "Notify once for each ready or failed task");
 assert.equal(calls.length, 0, "Notifications do not change spaces or keyboard focus");
 assert(taskNotices.some((n) => n.level === "error"));
-// Placement must not need the Tasks panel: its copy starts only when first shown.
+assert(shellKeys().includes("failed"), "A failed task stays in Shells after it leaves the live list");
+assert(!shellKeys().includes("other"), "A task that succeeded leaves Shells when it ends");
+// Placement must not need the dialog: the layout's float places ready worktrees.
 {
   const floats = JSON.parse(await readFile(new URL("../layouts/inbox.json", import.meta.url), "utf8")).floating;
-  const float = floats.find((f) => f.content.mod === "tasks");
+  assert(!floats.some((f) => f.content.mod === "tasks"), "The Tasks mod is gone");
+  const float = floats.find((f) => f.content.mod === "shells");
   assert(float?.content.props?.poll, "The layout always runs the copy that places worktrees");
   const placed = () => hcCalls.filter((args) => args[0] === "label" && args.some((arg) => arg.startsWith("herdr.space="))).map((args) => args[1]);
   const before = placed().length, timers = [], jobs = [];
-  const cx = { ...initCx, notify() {}, timer: { every(_ms, fn) { timers.push(fn); } }, spawn(fn) { jobs.push(fn(cx)); } };
+  const cx = { ...initCx, notify() {}, timer: { every(_ms, fn) { timers.push(fn); }, after() { return { cancel() {} }; } }, spawn(fn) { jobs.push(fn(cx)); } };
   const tick = async () => { for (const fn of timers) fn(cx); await Promise.all(jobs.splice(0)); };
   const savedProps = testProps;
-  testProps = undefined;
-  new tasksMod.namespace.default().init({}, cx);
-  await tick();
-  assert.equal(placed().length, before, "The panel's copy does not place worktrees");
-  timers.length = 0;
   testProps = float.content.props;
-  const poll = new tasksMod.namespace.default();
+  const poll = new shellsMod.namespace.default();
   poll.init({}, cx);
   await tick();
   assert.deepEqual(placed().slice(before), ["ready"], "Place only a live, ready worktree");
@@ -1505,57 +1517,42 @@ testShared["tasks.records"].short = { address: "short", created_ms: 6, state: "l
 taskFinalStates.short = { state: "finished", exit_code: 7, labels: { "task.kind": "worktree", "task.state": "failed" } };
 taskTabs.syncTasks(taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
-assert(taskData.namespace.taskEntries().find((t) => t.address === "short").failed, "Keep an immediate failure after it disappears from the live API");
-assert(taskData.namespace.taskEntries().some((t) => t.address === "other"), "Keep completed generic tasks too");
+assert.equal(shellList().find((s) => s.key === "short")?.status, "failed", "Keep an immediate failure after it disappears from the live API");
 assert.equal(taskNotices.length, 4);
-const taskView = new tasksMod.namespace.default();
-const taskJobs = [];
-const taskCx = { ...initCx, notify() {}, spawn(fn) { taskJobs.push(fn(taskCx)); } };
-taskView.init({}, taskCx);
-text.length = 0;
-taskView.render();
-assert(text.includes("Naming the branch…"), "Only a task without a branch is being named");
-testTerminals.find((t) => t.address === "running").labels["task.branch"] = "fix/existing";
-text.length = 0;
-taskView.render();
-assert(text.includes("Setting up fix/existing…") && !text.includes("Naming the branch…"));
-assert(text.includes("Failed (exit 7)"), "Do not label a failed process as Ready");
-taskView.open(entries.find((t) => t.address === "ready"), taskCx);
-await Promise.all(taskJobs.splice(0));
-assert.equal(calls.length, 0, "Wait for core adoption before focusing a newly opened worktree");
-assert(hcCalls.at(-1).some((arg) => arg.startsWith("herdr.space=sp-task-")));
-testPanes = [{ terminal: "ready" }];
-taskView.render();
-assert.equal(calls.at(-1).command, "agent.focus");
-assert.equal(calls.at(-1).args.terminal, "ready", "Only Open moves focus to the worktree agent");
-testTerminals.find((t) => t.address === "ready").labels["task.log"] = "/private/setup.log";
-taskView.readLog("ready", taskCx);
-await Promise.all(taskJobs.splice(0));
-assert.equal(taskView.logs.ready, "Saved setup output", "Keep setup logs separate from the coding agent's screen");
+
+// The list: worktree setup says what it does; finished output comes from the task's log.
+{
+  const list = new shellsMod.namespace.default();
+  const cx = { ...initCx, notify() {}, timer: { every() {}, after() { return { cancel() {} }; } }, spawn(fn) { return fn(cx); } };
+  testProps = { part: "list", overlay: "o-list" };
+  list.init({}, cx);
+  text.length = 0;
+  list.render(cx);
+  assert(text.includes("Everywhere") && text.some((l) => /naming the branch/.test(l)), "A worktree task without a branch is being named");
+  testTerminals.find((t) => t.address === "running").labels["task.branch"] = "fix/existing";
+  text.length = 0;
+  list.render(cx);
+  assert(text.some((l) => /fix\/existing/.test(l)) && !text.some((l) => /naming the branch/.test(l)));
+  assert(text.includes("failed"), "Do not label a failed process as finished");
+  const log = await shellsData.namespace.output({ address: "short", labels: { "task.log": "/private/setup.log" } });
+  assert.equal(log, "Saved setup output", "Keep setup logs separate from the coding agent's screen");
+  testProps = undefined;
+}
 
 testPanel.hidden = true;
 testTerminals.push({ address: "new-job", created_ms: 7, state: "live", labels: { "task.kind": "build", "task.state": "running" } });
 taskTabs.syncTasks(taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
-assert(testPanel.hidden, "A new task does not open the Tasks panel");
-testPanel.hidden = false; testPanelBody.active = "tasks";
+assert(testPanel.hidden, "A new task does not open a panel");
+testPanel.hidden = false; testPanelBody.active = "automations";
 testTerminals.filter((t) => t.labels["task.kind"]).forEach((t) => { t.labels["task.state"] = "ready"; });
 taskTabs.syncTasks(taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
-assert(!testPanel.hidden && testPanelBody.active === "tasks", "The last task finishing does not close the Tasks panel");
-testTerminals.push({ address: "last-job", created_ms: 8, state: "live", labels: { "task.kind": "build", "task.state": "running" } });
-taskTabs.syncTasks(taskSyncCx);
-await Promise.all(taskSyncJobs.splice(0));
-testPanelBody.active = "files";
-testTerminals.find((t) => t.address === "last-job").labels["task.state"] = "failed";
-taskTabs.syncTasks(taskSyncCx);
-await Promise.all(taskSyncJobs.splice(0));
-assert(!testPanel.hidden && testPanelBody.active === "files", "Completion must not close Files or Changes after the person switches panels");
+assert(!testPanel.hidden && testPanelBody.active === "automations", "A task finishing does not close the open panel");
 
-// Follow-up commands and the task's own view.
-calls = []; overlays.length = 0;
-const overlay = { mod: "worktrees", props: { task: "rm-ok" } };
-testShared["tasks.records"]["rm-ok"] = { address: "rm-ok", created_ms: 9, state: "live", overlay,
+// Follow-up commands.
+calls = [];
+testShared["tasks.records"]["rm-ok"] = { address: "rm-ok", created_ms: 9, state: "live",
   onSuccess: [{ name: "space.close", args: { id: "gone", confirmed: true } }], labels: { "task.kind": "worktree-remove", "task.state": "running" } };
 testShared["tasks.records"]["rm-bad"] = { address: "rm-bad", created_ms: 10, state: "live",
   onSuccess: [{ name: "space.close", args: { id: "kept", confirmed: true } }], labels: { "task.kind": "worktree-remove", "task.state": "running" } };
@@ -1563,11 +1560,7 @@ taskFinalStates["rm-bad"] = { state: "finished", exit_code: 1, labels: { "task.k
 testTerminals.push({ address: "rm-ok", created_ms: 9, state: "live", labels: { "task.kind": "worktree-remove", "task.state": "running" } });
 taskTabs.syncTasks(taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
-assert.equal(testShared["tasks.records"]["rm-ok"].overlay, overlay, "Syncing with the live terminal keeps the launcher's fields");
-const removalEntry = taskData.namespace.taskEntries().find((t) => t.address === "rm-ok");
-assert(removalEntry.active);
-taskView.open(removalEntry, taskCx);
-assert.equal(overlays.at(-1), overlay, "Open on a running removal shows its Remove view");
+assert(testShared["tasks.records"]["rm-ok"].onSuccess, "Syncing with the live terminal keeps the launcher's fields");
 Object.assign(testTerminals.find((t) => t.address === "rm-ok"), { state: "finished", exit_code: 0 });
 taskTabs.syncTasks(taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
@@ -1576,4 +1569,173 @@ assert(!testShared["tasks.records"]["rm-ok"].onSuccess && !testShared["tasks.rec
 taskTabs.syncTasks(taskSyncCx);
 await Promise.all(taskSyncJobs.splice(0));
 assert.equal(calls.filter((c) => c.command === "space.close").length, 1, "Follow-up commands run once");
-console.log("Tasks: generic jobs, running/ready/failed states, one notification, retained focus, and explicit Open passed.");
+
+// Quiet tasks (the Git popup's actions): in Shells under their space, a notification
+// only on failure, follow-up commands on success, then the finished terminal and its record go.
+{
+  calls = [];
+  const before = taskNotices.length;
+  const quiet = (kind, extra = {}) => ({ "task.kind": kind, "task.state": "running", "task.quiet": "1", "shells.space": "sp-repo", ...extra });
+  testShared["tasks.records"]["quiet-ok"] = { address: "quiet-ok", created_ms: 11, state: "live", labels: quiet("worktree-merge"),
+    onSuccess: [{ name: "space.select", args: { id: "main-space" } }] };
+  testShared["tasks.records"]["quiet-bad"] = { address: "quiet-bad", created_ms: 12, state: "live", labels: quiet("worktree-push", { "task.title": "Push · main" }) };
+  testTerminals.push({ address: "quiet-run", created_ms: 13, state: "live", labels: quiet("worktree-fetch", { "task.title": "Fetch · repo" }) });
+  taskFinalStates["quiet-ok"] = { state: "finished", exit_code: 0, labels: quiet("worktree-merge") };
+  taskFinalStates["quiet-bad"] = { state: "finished", exit_code: 1, labels: quiet("worktree-push", { "task.title": "Push · main" }) };
+  const running = shellList().find((s) => s.key === "quiet-run");
+  assert.equal(running.name, "Fetch · repo");
+  assert.deepEqual(Array.from(shellSections([running], { space: "sp-repo", tab: "tb-x" }).space, (s) => s.key), ["quiet-run"], "A popup task shows under the space that started it");
+  taskTabs.syncTasks(taskSyncCx);
+  await Promise.all(taskSyncJobs.splice(0));
+  assert.deepEqual(calls.filter((c) => c.command === "space.select").map((c) => c.args.id), ["main-space"], "A quiet task's follow-up commands run on success");
+  assert.equal(taskNotices.length, before + 1, "Only the failed quiet task notifies");
+  assert.equal(taskNotices.at(-1).title, "Task failed");
+  assert.equal(taskNotices.at(-1).body, "Push · main");
+  assert(testShared["tasks.records"]["quiet-ok"], "A popup that follows the task can still read how it ended");
+  for (const address of ["quiet-ok", "quiet-bad"]) taskTabs.taskSeen[address] -= 10001;
+  taskTabs.syncTasks(taskSyncCx);
+  await Promise.all(taskSyncJobs.splice(0));
+  assert(!testShared["tasks.records"]["quiet-ok"] && !testShared["tasks.records"]["quiet-bad"], "Then their records go");
+  assert(["quiet-ok", "quiet-bad"].every((a) => hcCalls.some((args) => args[0] === "rm" && args[1] === a)), "And their finished terminals");
+  assert.equal(taskNotices.length, before + 1, "Nothing notifies twice");
+  testTerminals = testTerminals.filter((t) => t.address !== "quiet-run");
+}
+console.log("Tasks: generic jobs, running/ready/failed states, one notification, placement, follow-up commands, and quiet tasks passed.");
+
+// Shells: places, the dialog, its reopening when the shown shell ends, and the toggle.
+{
+  testSpaces = [{ id: "sp-a", name: "a", tabs: [{ id: "tb-1", name: "1" }, { id: "tb-2", name: "2" }] }, { id: "sp-b", name: "b", tabs: [{ id: "tb-3", name: "3" }] }];
+  testPanes = [{ pane: "p1", tab: "tb-1", terminal: "agent-1" }, { pane: "p2", tab: "tb-2", terminal: "agent-2" }, { pane: "p3", tab: "tb-3", terminal: "agent-3" }];
+  testTerminals = [
+    ...["agent-1", "agent-2", "agent-3"].map((address) => ({ address, state: "live", status: "working", labels: {} })),
+    { address: "dev", state: "live", parent: "agent-1", argv: ["npm", "run", "dev"], created_ms: 1, labels: {} },
+    { address: "helper", state: "live", parent: "agent-2", status: "blocked", program: { agent: true, name: "Claude" }, argv: ["claude", "--model", "opus", "--effort", "high"], created_ms: 2, labels: {} },
+    { address: "grandchild", state: "live", parent: "helper", argv: ["cargo", "test"], created_ms: 3, labels: {} },
+    { address: "push", state: "live", created_ms: 4, labels: { "task.kind": "worktree-push", "task.title": "Push · main", "shells.space": "sp-a" } },
+    { address: "cron", state: "live", created_ms: 5, labels: { "automation.id": "a1" } },
+    { address: "elsewhere", state: "live", parent: "agent-3", created_ms: 6, labels: {} },
+    { address: "viewer", state: "live", labels: { "shells.session": "ses_1" } },
+  ];
+  testShared["shells.children"] = [{ id: "ses_9", name: "OpenCode child", status: "working", terminal: "agent-1", dir: "/repo" }];
+  delete testShared["tasks.records"];
+  const groups = shellSections(shellList(), { space: "sp-a", tab: "tb-1" });
+  const keys = (id) => Array.from(groups[id], (s) => s.key).sort();
+  assert.deepEqual(keys("tab"), ["dev", "ses_9"], "A process and an OpenCode child belong to the tab of the pane they come from");
+  assert.deepEqual(keys("space"), ["grandchild", "helper", "push"], "The space holds its other tabs' shells and the tasks started from it");
+  assert.deepEqual(keys("everywhere"), ["cron", "elsewhere"], "The rest is everywhere");
+  assert.equal(shellList()[0].key, "helper", "A shell that needs the person comes first");
+  assert.equal(shellList().find((s) => s.key === "dev").name, "npm run dev");
+  assert.equal(shellList().find((s) => s.key === "helper").tag, "opus · high", "A helper shows the model and effort it was started with");
+  assert(!shellKeys().some((k) => k.includes("viewer")), "Viewers are not shells");
+
+  // Old finished records go with their terminals.
+  testShared["tasks.records"] = { old: { address: "old", state: "finished", exit_code: 1, created_ms: Date.now() - 2 * shellsData.namespace.KEEP_MS, labels: { "task.kind": "x" } },
+    recent: { address: "recent", state: "finished", exit_code: 1, created_ms: Date.now(), labels: { "task.kind": "x" } },
+    agent: { address: "agent", state: "finished", exit_code: 1, created_ms: Date.now(), labels: { "task.kind": "worktree", "task.state": "ready" } } };
+  assert(!shellKeys().includes("agent"), "A worktree that became its agent is no failed task when it ends");
+  assert.deepEqual(Array.from(shellsData.namespace.prune()), ["old"]);
+  assert.deepEqual(Object.keys(testShared["tasks.records"]).sort(), ["agent", "recent"]);
+  delete testShared["tasks.records"];
+
+  // The dialog: a layout whose right side is the shell's live terminal.
+  overlays.length = 0; closedOverlays.length = 0;
+  testFocus = { space: "sp-a", tab: "tb-1" };
+  delete testShared["shells.overlay"]; delete testShared["shells.selected"];
+  const jobs = [];
+  const cx = { ...initCx, notify() {}, timer: { every() {}, after() { return { cancel() {} }; } }, spawn(fn) { const j = fn(cx); jobs.push(j); return j; } };
+  const settleShells = async () => { while (jobs.length) await Promise.all(jobs.splice(0)); };
+  testProps = { overlay: "o-launcher" };
+  new shellsMod.namespace.default().init({}, cx);
+  await settleShells();
+  const blocks = (node) => [node, ...(node.children ?? []).flatMap(blocks)];
+  const opened = overlays.at(-1);
+  assert.equal(opened.kind, "dialog");
+  assert(opened.modal, "A click beside the dialog does not close it: only Esc and its buttons do");
+  assert.equal(testShared["shells.selected"], "dev", "The dialog opens on a shell of the shown tab");
+  assert.deepEqual(blocks(opened.layout).filter((n) => n.content?.terminal).map((n) => n.content.terminal), ["dev"], "The shell is a live terminal in the dialog");
+  assert.deepEqual(blocks(opened.layout).filter((n) => n.content?.mod === "shells").map((n) => n.content.props.part), ["header", "list", "bar", "footer"]);
+  assert(closedOverlays.includes("o-launcher"), "The launcher goes once the dialog is open");
+  const first = testShared["shells.overlay"];
+
+  // Another shell: a new dialog takes the open one's place.
+  await shellsData.namespace.openShells("push");
+  assert.deepEqual(blocks(overlays.at(-1).layout).filter((n) => n.content?.terminal).map((n) => n.content.terminal), ["push"]);
+  assert(closedOverlays.includes(first));
+
+  // Herdr closes the dialog when its terminal ends: the list opens it again on the output.
+  const list = new shellsMod.namespace.default();
+  testProps = { part: "list", overlay: testShared["shells.overlay"] };
+  list.init({}, cx);
+  taskFinalStates.push = { state: "finished", exit_code: 2 };
+  await list.close();
+  const again = overlays.at(-1);
+  assert.deepEqual(blocks(again.layout).filter((n) => n.content?.terminal).length, 0, "An ended shell shows its output, not a terminal");
+  assert(blocks(again.layout).some((n) => n.content?.props?.part === "output"));
+  testTerminals = testTerminals.filter((t) => t.address !== "push");
+  assert.equal(shellList().find((s) => s.key === "push")?.status, "failed", "The ended shell stays until another one is selected");
+  assert.equal(shellList().find((s) => s.key === "push").exit, 2);
+
+  // A close by Esc, a layout switch or quit: the dialog stays closed.
+  const count = overlays.length;
+  testProps = { part: "list", overlay: testShared["shells.overlay"] };
+  await shellsData.namespace.openShells("dev");
+  testProps = { part: "list", overlay: testShared["shells.overlay"] };
+  taskFinalStates.dev = { state: "live" };
+  await list.close();
+  assert.equal(overlays.length, count + 1, "A live shell's dialog does not open again after Herdr closed it");
+  assert.equal(testShared["shells.overlay"], null);
+  assert.equal(testShared["shells.ended"], null);
+
+  // mod.open again closes it.
+  await shellsData.namespace.openShells("dev");
+  const open = testShared["shells.overlay"];
+  testProps = { overlay: "o-launcher-2" };
+  new shellsMod.namespace.default().init({}, cx);
+  await settleShells();
+  assert(closedOverlays.includes(open) && testShared["shells.overlay"] === null, "mod.open toggles the dialog");
+
+  // Keys: x stops only when pressed twice.
+  await shellsData.namespace.openShells("dev");
+  testProps = { part: "list", overlay: testShared["shells.overlay"] };
+  calls = [];
+  const keyList = new shellsMod.namespace.default();
+  keyList.init({}, cx);
+  const press = (k) => keyList.key({ key_char: k, keystroke: k, modifiers: {} }, cx);
+  press("x");
+  assert(!calls.some((c) => c.command === "terminal.kill"), "One x only asks");
+  press("x");
+  assert.deepEqual(calls.filter((c) => c.command === "terminal.kill").map((c) => c.args.terminal), ["dev"]);
+  press("t");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.command === "terminal.keep").map((c) => c.args))), [{ terminal: "dev", place: "tab" }]);
+  // An OpenCode sub-agent: the dialog opens at once, its viewer comes in once Herdr lists it,
+  // and the other sub-agents' viewers start too, so that switching to them is instant.
+  await settleShells();
+  await shellsData.namespace.closeShells();
+  delete testShared["shells.starting"];
+  testShared["shells.children"] = [
+    { id: "ses_9", name: "OpenCode child", status: "working", terminal: "agent-1", dir: "/repo" },
+    { id: "ses_8", name: "Other child", status: "done", terminal: "agent-3", dir: "/repo" },
+  ];
+  hcCalls.length = 0;
+  shellsData.namespace.openShells("ses_9");
+  const waiting = overlays.at(-1);
+  assert.equal(blocks(waiting.layout).filter((n) => n.content?.terminal).length, 0, "The dialog does not wait for the viewer");
+  const viewerList = new shellsMod.namespace.default();
+  testProps = { part: "list", overlay: testShared["shells.overlay"] };
+  const slept = [];
+  const viewerCx = { ...cx, async sleep(ms) {
+    slept.push(ms);
+    if (slept.length === 2) testTerminals.push({ address: "v-ses_9", state: "live", labels: { "shells.session": "ses_9" } });
+  }, spawn(fn) { const j = fn(viewerCx); jobs.push(j); return j; } };
+  viewerList.init({}, viewerCx);
+  await settleShells();
+  const started = hcCalls.filter((args) => args[0] === "run").map((args) => args.find((a) => String(a).startsWith("shells.session=")));
+  assert.deepEqual(started, ["shells.session=ses_9", "shells.session=ses_8"], "The selected sub-agent's viewer starts first, then the others'");
+  assert.deepEqual(blocks(overlays.at(-1).layout).filter((n) => n.content?.terminal).map((n) => n.content.terminal), ["v-ses_9"], "The viewer takes the place of Starting… once listed");
+  testTerminals.push({ address: "v-ses_8", state: "live", labels: { "shells.session": "ses_8" } });
+  hcCalls.length = 0;
+  await shellsData.namespace.closeShells();
+  assert.deepEqual(hcCalls.filter((args) => args[0] === "kill").map((args) => args[1]).sort(), ["v-ses_8", "v-ses_9", "viewer"], "Closing the dialog ends every viewer, stale ones too");
+  testProps = undefined; testFocus = null; testShared["shells.children"] = [];
+  console.log("Shells: tab, space and everywhere, viewers left out, old records pruned, the dialog's live terminal, reopening on an ended shell, toggle, keys, and viewers that load in the background passed.");
+}

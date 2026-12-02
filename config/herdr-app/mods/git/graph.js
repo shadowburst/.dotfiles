@@ -241,7 +241,7 @@ export class Graph {
         .when(Boolean(label.remotes?.length), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(11).flex_none()
           .accessibility_label(`Matching remote branches: ${label.remotes.map(rowName).join(", ")}`).tooltip(label.remotes.map(rowName).join(", "))))
         .child(div().truncate().child(r ? rowName(r) : `+${label.extra}`))
-        .when(Boolean(r?.dirty), (el) => el.child(svg("mods/worktrees/pencil.svg").size(11).flex_none().text_color(t.ansi3).accessibility_label("Uncommitted changes")))));
+        .when(Boolean(r?.dirty), (el) => el.child(svg("mods/git/pencil.svg").size(11).flex_none().text_color(t.ansi3).accessibility_label("Uncommitted changes")))));
     }
     return h_flex().h(HEIGHT).w_full().items_center()
       .bg(this.cursor === row.sha ? t.selected : selected ? t.hover : "#00000000")

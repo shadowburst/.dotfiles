@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-RUNNER = Path(__file__).resolve().parents[1] / "mods/worktrees/create.py"
+RUNNER = Path(__file__).resolve().parents[1] / "mods/git/create.py"
 
 
 class Creation(unittest.TestCase):

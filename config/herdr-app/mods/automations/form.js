@@ -1,5 +1,5 @@
 // The New and Edit view of the Automations card. Choices look and behave as in the
-// Worktrees popup: they open with Enter, Up or Down, a typed text filters them.
+// Git popup: they open with Enter, Up or Down, a typed text filters them.
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, ScrollHandle, Textarea, TextareaState } from "gpui-base";
@@ -76,7 +76,7 @@ export class Form {
     });
   }
 
-  // The harness's first model and effort: the defaults of the Worktrees popup.
+  // The harness's first model and effort: the defaults of the Git popup.
   reset() {
     const v = this.value;
     const model = this.options("model")[0];
@@ -289,7 +289,7 @@ export class Form {
       .child(div().text_size(11).text_color(t.muted).child(field === "text" && v.kind === "script" ? "Script" : LABELS[field])).child(control);
     const line = (...fields) => h_flex().w_full().gap(8).children(fields.map((f) => row(f, CHOICES.includes(f) ? this.choice(f, t) : this.input(f, t))));
     const kinds = h_flex().w_full().p(2).gap(2).rounded(7).border(1).border_color(t.border).bg(t.background)
-      .children([["prompt", "Prompt", "mods/worktrees/sparkles.svg"], ["script", "Script", ICON("terminal")]].map(([kind, label, icon]) =>
+      .children([["prompt", "Prompt", "mods/git/sparkles.svg"], ["script", "Script", ICON("terminal")]].map(([kind, label, icon]) =>
         Button.new(`auto-kind-${kind}`).flex().flex_1().h(26).gap(6).items_center().justify_center().rounded(5).text_size(12).cursor_pointer()
           .selected(v.kind === kind).bg(v.kind === kind ? t.selected : t.background).text_color(v.kind === kind ? t.foreground : t.muted)
           .on_click((_e, cx) => {

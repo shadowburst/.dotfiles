@@ -131,7 +131,7 @@ export function openAgent(automation, meta) {
   else run("space.new", { folder: path, tab: automation.name, argv, machine: "" });
 }
 
-// ---- harnesses: the choices of the Worktrees mod (worktrees.json, written by Nix) ----
+// ---- harnesses: the choices of the Git mod's New form (worktrees.json, written by Nix) ----
 
 export const HARNESSES = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 

@@ -1,5 +1,5 @@
-// Worktrees: a native popup for worktrees and branches. The list of
-// worktrees and branches is the home view; n, m, a and x open the New, Merge, Adopt and
+// Git: a native popup for the repository: its worktrees, branches, history and changes.
+// The list of worktrees and branches is the home view; n, m, a and x open the New, Merge, Adopt and
 // Remove views for the selected row (on a remote row, x deletes that remote branch). Every view has its buttons at the bottom.
 // Adopt is for a finished task: the worktree goes, and the main checkout switches to its
 // branch, with its uncommitted changes.
@@ -11,11 +11,12 @@
 // Commit view (all changes; its Generate button writes the message with `textgen`),
 // and Tab moves keyboard focus.
 //
-// New queues setup and naming in herdr-core; Tasks opens the ready agent on request.
-// Remove and Adopt are background tasks too: the popup goes back to the list, and the task's
-// Open button shows the view again (props.task) until wt (or git push --delete) ends.
+// New queues setup and naming in herdr-core; the ready agent opens in a space of its own.
+// Every other action (fetch, pull, push, commit, merge, remove, adopt) is a quiet herdr-core
+// task (job.js): it goes on when the popup or the window closes, Shells lists it under this
+// space, and only a failure posts a notification. Esc closes the popup while one runs.
+// Remove and Adopt go back to the list at once; Merge shows wt's output here.
 // props.action (the space menu): "new" and "remove" start in that view.
-// Merge runs `wt` in a hidden herdr-core terminal; its output shows here.
 //
 // In the New form, Tab and Shift+Tab go to the next or previous control.
 // Without a task, Start sets up the branch's worktree and starts no agent.
@@ -25,7 +26,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, Button, Combobox, Input, InputState, Popup, Scrollbar, Textarea, TextareaState, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { closeOverlay, focused, panes, props, run, settings, shared, spaces, theme } from "herdr";
 import {
-  AGENT_KINDS, PREVIEW_MODES, attach, detectRepo, git, loadBranches,
+  AGENT_KINDS, PREVIEW_MODES, attach, detectRepo, loadBranches,
   commit, generateCommit, lastFetch, loadConfig, loadFileDiff, loadOpencodeModels, loadPreview, loadRows, mergeBase, prColor, pull, push, rowKey, rowName, rowRef, uniqueName,
 } from "./data.js";
 import { Job } from "./job.js";
@@ -38,7 +39,7 @@ const CHOICE_KEYS = ["up", "down", "enter", "escape", "tab", "shift-tab"];
 const LABELS = { workspace: "Workspace", prompt: "Task", agent: "Harness", model: "Model", effort: "Effort", branch: "Branch", base: "Base" };
 const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
-const OWN = (name) => `mods/worktrees/${name}.svg`;
+const OWN = (name) => `mods/git/${name}.svg`;
 const CHANGES = PREVIEW_MODES.indexOf("changes");
 
 const store = (key, fallback) => {
@@ -48,6 +49,9 @@ const store = (key, fallback) => {
     return fallback;
   }
 };
+
+// The last lines of a command's output: a failed task's reason, for the status line.
+const brief = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
 
 // A theme color with an alpha (0..1); theme colors are #rrggbb.
 function alpha(color, a) {
@@ -110,7 +114,7 @@ export default class Worktrees extends View {
     this.names = { local: new Set(), remote: new Set(), names: [] };
     this.repo = undefined; // undefined: looking; null: not a repo
     this.workspace = props()?.space ?? focused()?.space ?? spaces().find((s) => s.active)?.id;
-    this.machine = props()?.task ? props().machine ?? null : spaces().find((s) => s.id === this.workspace)?.machine ?? null;
+    this.machine = spaces().find((s) => s.id === this.workspace)?.machine ?? null;
     // OpenCode's providers and models: the last list at once, then the service's.
     this.opencode = store(this.modelCacheKey(), null);
     this.opencodeError = "";
@@ -162,7 +166,7 @@ export default class Worktrees extends View {
     this.commitMsg.on("change", (_e, cx) => cx.notify());
     this.commitFor = null;
     this.generating = false;
-    this.branch = InputState.new({ placeholder: "Named in the background" });
+    this.branch = InputState.new({ placeholder: "Named from the task" });
     this.base = InputState.new({});
     this.target = InputState.new({});
     this.base.on("change", (_e, cx) => { this.saveDraft(); cx.notify(); });
@@ -218,7 +222,6 @@ export default class Worktrees extends View {
       this.cfg = await loadConfig();
       this.repo = await detectRepo(props()?.folder ?? callerFolder(this.workspace), this.machine);
       if (!this.repo) return cx.notify();
-      if (props()?.task) this.follow(props(), cx);
       const repo = this.repo;
       await this.reload(cx, true);
       if (this.repo !== repo) return;
@@ -287,10 +290,10 @@ export default class Worktrees extends View {
     this.fetching = true;
     const repo = this.repo;
     cx.spawn(async (cx) => {
-      const r = await git(repo.root, ["fetch", "--all", "--prune"], repo.machine);
+      const r = await this.task(repo, { kind: "worktree-fetch", title: `Fetch · ${repo.name}`, argv: ["git", "fetch", "--all", "--prune"] });
       if (this.repo !== repo) { this.fetching = false; return; }
       this.fetching = false;
-      this.setMessage(r.ok ? "Fetched all remotes." : `Fetch failed: ${r.err}`, r.ok);
+      this.setMessage(r.ok ? "Fetched all remotes." : `Fetch failed: ${brief(r.err)}`, r.ok);
       await this.reload(cx);
     });
     cx.notify();
@@ -307,10 +310,10 @@ export default class Worktrees extends View {
     this.busy = `Pulling ${rowName(r)}…`;
     cx.notify();
     cx.spawn(async (cx) => {
-      const res = await pull(repo.root, r, repo.machine);
+      const res = await pull(repo.root, r, repo.machine, this.runner(repo, "worktree-pull", `Pull · ${rowName(r)}`));
       this.busy = null;
       if (this.repo !== repo) return;
-      this.setMessage(res.ok ? `Pulled ${rowName(r)}.` : `Pull failed: ${res.err}`, res.ok);
+      this.setMessage(res.ok ? `Pulled ${rowName(r)}.` : `Pull failed: ${brief(res.err)}`, res.ok);
       await this.reload(cx);
     });
   }
@@ -330,7 +333,7 @@ export default class Worktrees extends View {
     this.busy = `${force ? "Force pushing" : "Pushing"} ${rowName(r)}…`;
     cx.notify();
     cx.spawn(async (cx) => {
-      const res = await push(repo.root, r, repo.machine, force);
+      const res = await push(repo.root, r, repo.machine, force, this.runner(repo, "worktree-push", `${force ? "Force push" : "Push"} · ${rowName(r)}`));
       this.busy = null;
       if (this.repo !== repo) return;
       if (res.rejected && !force) {
@@ -340,7 +343,7 @@ export default class Worktrees extends View {
         return cx.notify();
       }
       if (this.view === "push") this.back(cx);
-      this.setMessage(res.ok ? `Pushed ${rowName(r)}.` : `${force ? "Force push" : "Push"} failed: ${res.err}`, res.ok);
+      this.setMessage(res.ok ? `Pushed ${rowName(r)}.` : `${force ? "Force push" : "Push"} failed: ${brief(res.err)}`, res.ok);
       await this.reload(cx);
     });
   }
@@ -390,7 +393,7 @@ export default class Worktrees extends View {
     this.out = [];
     cx.notify();
     cx.spawn(async (cx) => {
-      const res = await commit(r.path, message, repo.machine);
+      const res = await commit(r.path, message, repo.machine, this.runner(repo, "worktree-commit", `Commit · ${rowName(r)}`));
       this.busy = null;
       if (this.repo !== repo) return;
       if (!res.ok) {
@@ -424,6 +427,27 @@ export default class Worktrees extends View {
   setMessage(text, ok) {
     this.message = text;
     this.ok = ok;
+  }
+
+  // Runs an action as a quiet task (job.js) and follows it until it ends: { ok, out, err },
+  // as git() gives, with the task's output in out and err. Esc closes the popup meanwhile.
+  async task(repo, spec, onLines) {
+    let lines = [], code = 1;
+    this.watching = true;
+    try {
+      code = await Job.watch(await Job.start({ repo, space: this.workspace, ...spec }), (l) => { lines = l; onLines?.(l); });
+    } catch (e) {
+      lines = [...lines, String(e.message ?? e)];
+    } finally {
+      this.watching = false;
+    }
+    const text = lines.join("\n").trim();
+    return { ok: code === 0, code, out: text, err: text };
+  }
+
+  // A runner for pull, push and commit (data.js) that makes each command a task.
+  runner(repo, kind, title) {
+    return (argv, cwd) => this.task(repo, { kind, title, argv, cwd });
   }
 
   visible() {
@@ -627,8 +651,13 @@ export default class Worktrees extends View {
 
   // Shows the space of a checkout, or opens one.
   showCheckout(r) {
-    if (r.spaces.length) run("space.select", { id: r.spaces[0] });
-    else run("space.new", { folder: r.path, machine: this.repo.machine ?? "" });
+    const c = this.checkoutCommand(r);
+    run(c.name, c.args);
+  }
+
+  checkoutCommand(r) {
+    return r.spaces.length ? { name: "space.select", args: { id: r.spaces[0] } }
+      : { name: "space.new", args: { folder: r.path, machine: this.repo.machine ?? "" } };
   }
 
   // ---------------------------------------------------------------- new
@@ -936,7 +965,7 @@ export default class Worktrees extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await startCreation({ ...spec, mergeBase }, repo, this.cfg);
+        await startCreation({ ...spec, mergeBase }, repo, this.cfg, this.workspace);
         if (spec.prompt) {
           this.draftSave?.cancel();
           this.prompt.set_value("");
@@ -988,50 +1017,48 @@ export default class Worktrees extends View {
     this.running = true;
     this.handle.focus();
     cx.notify();
+    // After a merge the main checkout is shown and the merged checkout's spaces close.
+    // The tabs mod runs these when the task succeeds, also once the popup is closed.
+    const repo = this.repo;
+    const after = [this.checkoutCommand(this.rows.find((m) => m.main) ?? { path: repo.root, spaces: [] }),
+      ...r.spaces.map((id) => ({ name: "space.close", args: { id, confirmed: true } }))];
     cx.spawn(async (cx) => {
-      let code = 1;
-      try {
-        code = await Job.run(r.path, ["wt", "-C", r.path, "merge", target, "--yes"], (lines) => { this.out = lines; cx.notify(); }, this.repo.machine);
-      } catch (e) {
-        this.out.push(String(e.message ?? e));
-      }
+      const res = await this.task(repo, { kind: "worktree-merge", title: `Merge · ${rowName(r)} into ${target}`,
+        argv: ["wt", "-C", r.path, "merge", target, "--yes"], cwd: r.path, after }, (lines) => { this.out = lines; cx.notify(); });
       this.running = false;
-      if (code !== 0) {
+      if (!res.ok) {
         this.failed = true;
-        return this.fail(`wt failed with exit code ${code}.`, cx);
+        if (!this.out.length) this.out = res.err.split("\n");
+        return this.fail(`wt failed with exit code ${res.code}.`, cx);
       }
-      // After a merge the main checkout is shown and the popup closes.
-      this.showCheckout(this.rows.find((m) => m.main) ?? { path: this.repo.root, spaces: [] });
-      for (const id of r.spaces) run("space.close", { id, confirmed: true });
       this.close();
     });
   }
 
-  // The removal (or adoption) goes to the background and the popup goes back to the
-  // list. After it succeeds, the removed checkout's spaces close; the main checkout is
-  // shown first if the popup came from the removed checkout, or always for an adoption.
+  // The popup goes back to the list once the removal (or adoption) starts. After it
+  // succeeds, the removed checkout's spaces close; the main checkout is shown first if
+  // the popup came from the removed checkout, or always for an adoption.
   remove(cx) {
     const r = this.sel, repo = this.repo, adopt = this.view === "adopt";
     const main = this.rows.find((m) => m.main);
     const after = [];
-    if (adopt || (r.path && r.path === repo.top)) {
-      after.push(main?.spaces.length ? { name: "space.select", args: { id: main.spaces[0] } }
-        : { name: "space.new", args: { folder: main?.path ?? repo.root, machine: repo.machine ?? "" } });
-    }
+    if (adopt || (r.path && r.path === repo.top)) after.push(this.checkoutCommand(main ?? { path: repo.root, spaces: [] }));
     for (const id of r.spaces) after.push({ name: "space.close", args: { id, confirmed: true } });
     const [doing, done, verb] = adopt ? ["Adopting", "Adopted", "adopt"] : ["Removing", "Removed", "remove"];
     this.running = true;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const task = await (adopt ? startAdoption(r, repo, main?.path ?? repo.root, after) : startRemoval(r, repo, this.removeBranch, after));
+        const task = await (adopt ? startAdoption(r, repo, main?.path ?? repo.root, after, this.workspace) : startRemoval(r, repo, this.removeBranch, after, this.workspace));
         this.running = false;
         this.back(cx);
-        this.setMessage(`${doing} ${rowName(r)} in the background…`, true);
+        this.setMessage(`${doing} ${rowName(r)}…`, true);
         cx.notify();
-        const code = await Job.watch(task, () => {}).catch(() => 1);
+        let lines = [];
+        const code = await Job.watch(task, (l) => { lines = l; }).catch(() => 1);
         if (this.repo !== repo) return;
-        this.setMessage(code === 0 ? `${done} ${rowName(r)}.` : `Cannot ${verb} ${rowName(r)} (exit code ${code}). See Tasks.`, code === 0);
+        const why = brief(lines.join("\n"));
+        this.setMessage(code === 0 ? `${done} ${rowName(r)}.` : `Cannot ${verb} ${rowName(r)} (exit code ${code})${why ? `: ${why}` : "."}`, code === 0);
         await this.reload(cx);
         cx.notify();
       } catch (e) {
@@ -1039,30 +1066,6 @@ export default class Worktrees extends View {
         this.failed = true;
         this.fail(String(e.message ?? e), cx);
       }
-    });
-  }
-
-  // Shows the Remove (or Adopt) view of a background task and follows its output.
-  // The tabs mod runs the commands that come after it; this view only shows it.
-  follow({ task, row, removeBranch, adopt }, cx) {
-    Object.assign(this, { view: adopt ? "adopt" : "remove", sel: row, removeBranch: Boolean(removeBranch), out: [], running: true, failed: false, following: true });
-    this.setMessage("", false);
-    this.handle.focus();
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let code = 1;
-      try {
-        code = await Job.watch(task, (lines) => { this.out = lines; cx.notify(); });
-      } catch (e) {
-        this.out.push(String(e.message ?? e));
-      }
-      Object.assign(this, { running: false, following: false });
-      if (code !== 0) {
-        this.failed = true;
-        return this.fail(`${row.remote ? "git push" : adopt ? "Adopt" : "wt"} failed with exit code ${code}.`, cx);
-      }
-      this.back(cx);
-      this.setMessage(`${adopt ? "Adopted" : "Removed"} ${rowName(row)}`, true);
     });
   }
 
@@ -1138,8 +1141,8 @@ export default class Worktrees extends View {
   }
 
   escape(cx) {
-    // A followed removal keeps running in the background without this popup.
-    if (this.following && this.running) return this.close();
+    // A running action goes on without the popup.
+    if (this.watching) return this.close();
     if (this.busy || this.running) return;
     if (this.dropdown) return this.showChoice(this.dropdown, false, cx);
     if (this.view === "list" && this.filtering) return this.stopFilter(true, cx);
@@ -1235,7 +1238,7 @@ export default class Worktrees extends View {
   }
 
   header(t, ui) {
-    const title = { list: "Worktrees", new: "New worktree", merge: "Merge worktree", adopt: "Adopt worktree", remove: "Remove worktree", commit: "Commit", push: "Push rejected" }[this.view] ?? "Worktrees";
+    const title = { list: "Git", new: "New worktree", merge: "Merge worktree", adopt: "Adopt worktree", remove: "Remove worktree", commit: "Commit", push: "Push rejected" }[this.view] ?? "Git";
     const icon = { new: ICON("plus"), merge: ICON("git-compare"), adopt: ICON("circle-check"), remove: ICON("archive"), commit: OWN("git-commit"), push: OWN("upload") }[this.view] ?? ICON("git-branch");
     return h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
       .child(div().flex_none().size(34).rounded(9).bg(alpha(t.accent, 0.16)).flex().items_center().justify_center()
@@ -1250,7 +1253,7 @@ export default class Worktrees extends View {
             .child(svg(ICON("branch")).size(12))
             .child(div().truncate().child(this.repo.base)))))
       .child(Button.new("wt-close").flex_none().size(28).rounded(6).flex().items_center().justify_center().cursor_pointer()
-        .disabled(Boolean(this.busy || this.running)).text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .disabled(Boolean((this.busy || this.running) && !this.watching)).text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .accessibility_label("Escape").tooltip("Back or close (Esc)")
         .on_click((_e, cx) => this.escape(cx))
         .child("Esc"));
@@ -1420,7 +1423,7 @@ export default class Worktrees extends View {
         .child(div().truncate().text_size(11).text_color(t.dim).child(sub)))
       .when(r.ahead > 0, (el) => el.child(ui.badge(`↑${r.ahead}`, t.ansi2)))
       .when(r.behind > 0, (el) => el.child(ui.badge(`↓${r.behind}`, t.ansi1)))
-      .when(r.dirty, (el) => el.child(svg("mods/worktrees/pencil.svg").size(14).flex_none().text_color(t.ansi3).accessibility_label("Uncommitted changes")))
+      .when(r.dirty, (el) => el.child(svg("mods/git/pencil.svg").size(14).flex_none().text_color(t.ansi3).accessibility_label("Uncommitted changes")))
       .when(r.pr > 0, (el) => el.child(ui.badge(`#${r.pr}`, prColor(r, t), "git-compare")));
   }
 
@@ -1522,7 +1525,7 @@ export default class Worktrees extends View {
 
   actionActions(ui) {
     if (this.failed) return [ui.button("back", "Back", "↵", (cx) => this.back(cx), "primary")];
-    if (this.running) return this.following ? [ui.button("hide", "Hide", "Esc", () => this.close())] : [];
+    if (this.running) return this.watching ? [ui.button("hide", "Hide", "Esc", () => this.close())] : [];
     if (refusal(this.sel, this.view)) return [ui.button("back", "Back", "Esc", (cx) => this.back(cx))];
     if (this.view === "push") return [
       ui.button("back", "Cancel", "n", (cx) => this.back(cx), "", Boolean(this.busy)),
