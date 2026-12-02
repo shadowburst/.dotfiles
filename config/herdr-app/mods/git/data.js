@@ -90,6 +90,7 @@ function rowData(it) {
     behind: d?.behind ?? 0,
     pr: it.pr?.number ?? 0,
     review: it.pr?.review ?? "",
+    date: 0,
     busy: false,
     spaces: [],
   };
@@ -107,12 +108,21 @@ export function parseRows(raw) {
   return { def: list.repo?.default_branch ?? "", rows: list.items.map(rowData) };
 }
 
-// Local identities are fast; wt adds status and remote rows afterwards.
-// `full` also asks the forge for the PRs, which needs the network.
-export async function loadRows(repo, full, on, remotes = true) {
+// Worktrees first (the main checkout on top), then local branches, then remote ones;
+// the newest commit first in each group. Both passes sort the same, so rows stay in place.
+function sortRows(rows) {
+  const group = (r) => (r.main ? 0 : r.path ? 1 : r.remote ? 3 : 2);
+  return rows.sort((a, b) => group(a) - group(b) || b.date - a.date || rowName(a).localeCompare(rowName(b)) || a.path.localeCompare(b.path));
+}
+
+// Every row comes from Git's refs. Remote rows are the remote-tracking refs: Git's own
+// cache of the last fetch, read with no network. `status: false` skips wt, so the rows
+// show at once and stay `pending` (no status yet). `full` also asks the forge for the
+// PRs, which needs the network.
+export async function loadRows(repo, full, on, status = true) {
   try {
     let list;
-    if (remotes) {
+    if (status) {
       const args = ["-C", repo, "list", "--format=json", "--branches", "--remotes", ...(full ? ["--full"] : ["--config-set", "list.full=false"])];
       const r = await exec("wt", args, { cwd: repo, on });
       if (r.code !== 0) return { error: `wt list: ${(r.stderr || r.stdout).trim()}` };
@@ -129,8 +139,8 @@ export async function loadRows(repo, full, on, remotes = true) {
     }
     // wt can omit matching remote tips. Git is the authoritative ref catalog.
     const [refs, remoteList] = await Promise.all([
-      git(repo, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(symref)", "refs/heads", ...(remotes ? ["refs/remotes"] : [])], on),
-      remotes ? git(repo, ["remote"], on) : { ok: true, out: "" },
+      git(repo, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(symref)%00%(committerdate:unix)", "refs/heads", "refs/remotes"], on),
+      git(repo, ["remote"], on),
     ]);
     if (!refs.ok) return { error: refs.err };
     if (!remoteList.ok) return { error: remoteList.err };
@@ -138,7 +148,7 @@ export async function loadRows(repo, full, on, remotes = true) {
     const byRef = new Map();
     for (const row of list.rows) byRef.set(rowRef(row), [...(byRef.get(rowRef(row)) ?? []), row]);
     for (const line of refs.out.trim().split("\n")) {
-      const [ref, sha, upstream, symbolic] = line.split("\0");
+      const [ref, sha, upstream, symbolic, date] = line.split("\0");
       if (!ref || symbolic) continue;
       const { remote, branch } = ref.startsWith("refs/remotes/") ? remoteParts(ref, remoteNames) : { remote: "", branch: ref.slice(11) };
       if (remote && branch === "HEAD") continue;
@@ -147,9 +157,10 @@ export async function loadRows(repo, full, on, remotes = true) {
         rows = [rowData({ branch, remote })];
         list.rows.push(...rows);
       }
-      for (const row of rows) { row.sha = sha ?? row.sha; row.upstream = upstream ?? row.upstream; }
+      for (const row of rows) Object.assign(row, { sha: sha ?? row.sha, upstream: upstream ?? row.upstream, date: Number(date) || 0 });
     }
-    if (!remotes) for (const row of list.rows) row.pending = true;
+    if (!status) for (const row of list.rows) row.pending = true;
+    sortRows(list.rows);
     return list;
   } catch (e) {
     return { error: `wt list: ${e}` };
@@ -210,6 +221,17 @@ export async function lastFetch(repo, on) {
     const r = await exec("python3", ["-I", "-c", "import os, sys; print(os.stat(sys.argv[1]).st_mtime)", path.out.trim()], { cwd: repo, on });
     return r.code === 0 && Number(r.stdout) > 0 ? Number(r.stdout) * 1000 : null;
   } catch { return null; }
+}
+
+// The fetch that runs when the popup opens: the same as Fetch all, with no terminal and
+// no prompt. It updates the remote-tracking refs that the list reads.
+export async function fetchRemotes(repo, on) {
+  try {
+    const r = await exec("env", ["GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never", "git", "fetch", "--all", "--prune", "--quiet"], { cwd: repo, on, timeout: 120000 });
+    return { ok: r.code === 0, err: (r.stderr || r.stdout || "").trim() };
+  } catch (e) {
+    return { ok: false, err: String(e) };
+  }
 }
 
 // The base that a New launch recorded for the branch.

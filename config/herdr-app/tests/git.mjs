@@ -14,6 +14,7 @@ const taskNotices = [];
 const taskFinalStates = {};
 const gitCalls = [];
 const execCalls = [];
+const fetchCalls = [];
 const hcCalls = [];
 const testShared = {};
 const overlays = [];
@@ -88,6 +89,8 @@ const herdr = module({
   async exec(command, args, { cwd, on } = {}) {
     execCalls.push({ command, args, cwd, on });
     if (command === "git") gitCalls.push({ cwd, args, on });
+    // The background fetch on open: no network in tests.
+    if (command === "env" && args.includes("fetch")) { fetchCalls.push({ cwd, args, on }); return { code: 0, stdout: "", stderr: "" }; }
     if (fixtureRoot && cwd?.startsWith(fixtureRoot)) {
       if (command === "wt") {
         if (args.includes("--remotes") && remoteGate) {
@@ -674,11 +677,15 @@ try {
   fixtureGit("worktree", "add", "--detach", detachedPath, detached);
   execCalls.length = 0;
   const localSnapshot = await loadRows(fixtureRoot, false, undefined, false);
-  assert(localSnapshot.rows.every((r) => !r.remote && r.pending));
+  assert(localSnapshot.rows.every((r) => r.pending));
   assert.equal(localSnapshot.rows.find((r) => r.path === fixtureRoot).sha, m);
   assert(localSnapshot.rows.some((r) => r.branch === "topic" && !r.path), "Include local branches without worktrees");
   assert(localSnapshot.rows.some((r) => r.path === detachedPath && !r.branch && r.sha === detached), "Keep detached worktrees and paths with spaces or newlines");
-  assert(execCalls.every((c) => c.command === "git" && !c.args.includes("refs/remotes")), "The first snapshot skips wt and remote row processing");
+  assert.equal(localSnapshot.rows.find((r) => r.remote === "origin" && r.branch === "feature")?.sha, c, "The first snapshot has the remote rows of Git's last fetch");
+  assert(execCalls.every((c) => c.command === "git"), "The first snapshot skips wt");
+  const fastKeys = localSnapshot.rows.map(rowKey), statusKeys = (await loadRows(fixtureRoot, false)).rows.map(rowKey);
+  assert.deepEqual(Array.from(fastKeys.filter((k) => statusKeys.includes(k))), Array.from(statusKeys.filter((k) => fastKeys.includes(k))), "Both passes sort the rows the same way: nothing moves when the status arrives");
+  assert.equal(localSnapshot.rows[0].path, fixtureRoot, "The main checkout comes first");
 
   const progressiveTasks = [];
   const holdRemotes = (error = "") => {
@@ -695,29 +702,49 @@ try {
   } };
   testSpaces = [{ id: "progressive", active: true, folder: fixtureRoot, tabs: [] }];
   testFocus = { space: "progressive", cwd: fixtureRoot };
+  // A real store, so the status cache works across popups.
+  const savedStorage = context.localStorage, storage = new Map();
+  context.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
+  fetchCalls.length = 0;
   const progressive = new main.namespace.default();
   progressive.init({}, progressiveCx);
   await held.entered;
-  assert(progressive.rows.some((r) => r.path === fixtureRoot), "Show local worktrees before the remote branch load finishes");
-  assert(!progressive.rows.some((r) => r.remote), "The first draw contains only local rows");
-  assert(progressive.names.local.has("main"), "Local branch choices are ready during remote loading");
+  assert(progressive.rows.some((r) => r.path === fixtureRoot), "Show local worktrees before the status load finishes");
+  assert(progressive.rows.some((r) => r.remote === "origin" && r.branch === "feature"), "The first draw has the remote rows from Git's refs");
+  assert(progressive.names.local.has("main"), "Local branch choices are ready during status loading");
   text.length = 0; icons.length = 0;
   progressive.footer({}, []);
-  assert(text.includes("Loading remote branches…"), "Show remote loading in the bottom-left status area");
-  assert(icons.includes("mods/workspace-chrome/spinner.svg"));
+  assert(!icons.includes("mods/workspace-chrome/spinner.svg") && !text.some((s) => /Loading/.test(s)), "A status load shows no spinner: the rows swap in place");
   progressive.openAction("remove", progressiveCx);
   assert.equal(progressive.view, "list", "Do not allow destructive actions before worktree status is ready");
   progressive.filter.set_value("feature");
   const selectedLocal = progressive.current();
+  const firstOrder = progressive.rows.map(rowKey);
   held.release();
   while (progressiveTasks.length) await Promise.all(progressiveTasks.splice(0));
   remoteGate = null;
-  assert(progressive.rows.some((r) => r.remote === "origin" && r.branch === "feature"), "Add remote rows automatically");
-  assert.equal(rowKey(progressive.current()), rowKey(selectedLocal), "Keep the selected local row when remote rows arrive");
+  assert.deepEqual(progressive.rows.map(rowKey).filter((k) => firstOrder.includes(k)), firstOrder.filter((k) => progressive.rows.some((r) => rowKey(r) === k)), "Rows keep their order when the status arrives");
+  assert.equal(rowKey(progressive.current()), rowKey(selectedLocal), "Keep the selected row when the status arrives");
   assert.equal(progressive.filter.value(), "feature", "Keep the active search");
-  assert(progressive.names.names.includes("refs/remotes/origin/feature"), "Update remote base choices too");
-  assert(!progressive.loadingRemotes, "Clear remote loading after completion");
-  assert(progressive.rows.every((r) => !r.pending), "Replace pending local identities with real status data");
+  assert(progressive.names.names.includes("refs/remotes/origin/feature"), "Remote base choices are ready");
+  assert(progressive.rows.every((r) => !r.pending), "Replace pending identities with real status data");
+  assert.equal(fetchCalls.length, 1, "Opening the popup fetches the remotes once, in the background");
+  assert.deepEqual(Array.from(fetchCalls[0].args.slice(-4)), ["fetch", "--all", "--prune", "--quiet"], "The automatic fetch prunes, as Fetch all does");
+  assert(!progressive.fetching, "The automatic fetch ends");
+  assert(progressive.rows.find((r) => r.path === fixtureRoot).dirty);
+
+  // The next popup shows the last status at once, before wt answers.
+  const cachedHold = holdRemotes();
+  const again = new main.namespace.default();
+  again.init({}, progressiveCx);
+  await cachedHold.entered;
+  const cachedMain = again.rows.find((r) => r.path === fixtureRoot);
+  assert(cachedMain.pending && cachedMain.dirty, "The first draw has the cached status of the last popup");
+  assert.equal(again.def, "main", "The cached default branch is ready for the first draw");
+  cachedHold.release();
+  while (progressiveTasks.length) await Promise.all(progressiveTasks.splice(0));
+  remoteGate = null;
+  context.localStorage = savedStorage;
 
   for (const [action, expected] of [["open", "list"], ["new", "new"], ["remove", "remove"]]) {
     testProps = { space: "progressive", action };
@@ -736,7 +763,7 @@ try {
   failedRemote.release(); await failedReload;
   assert.equal(progressive.rows, loadedRows, "A failed remote load keeps the existing rows");
   assert.match(progressive.message, /remote list unavailable/);
-  assert(!progressive.loadingRemotes && !progressive.reloading, "A failed load clears the loading state");
+  assert(!progressive.reloading, "A failed load clears the loading state");
 
   const stale = holdRemotes("old workspace error");
   const staleReload = progressive.reload(progressiveCx);
@@ -747,18 +774,19 @@ try {
   await next.entered;
   assert.equal(progressive.repo.machine, "server");
   assert(!progressive.busy, "Workspace switching is usable before remote rows finish loading");
-  assert(progressive.rows.length && progressive.rows.every((r) => !r.remote && r.pending));
+  assert(progressive.rows.length && progressive.rows.every((r) => r.pending));
   progressive.prompt.set_value("Keep edits made during remote loading");
   stale.release(); await staleReload;
-  assert(progressive.loadingRemotes, "An old workspace response cannot clear the new workspace's loading state");
+  assert.equal(progressive.reloading, progressive.repo, "An old workspace response cannot end the new workspace's load");
   assert(!progressive.message.includes("old workspace error"));
   next.release();
   while (progressiveTasks.length) await Promise.all(progressiveTasks.splice(0));
   remoteGate = null;
-  assert(progressive.rows.some((r) => r.remote));
+  assert(progressive.rows.some((r) => r.remote) && progressive.rows.every((r) => !r.pending));
   assert.equal(progressive.prompt.value(), "Keep edits made during remote loading");
-  assert(!progressive.loadingRemotes && !progressive.reloading);
-  console.log("Progressive loading: fast local snapshot, loading status, remote rows, stable selection, safe actions, failure recovery, and workspace switching passed.");
+  assert(!progressive.reloading);
+  assert(fetchCalls.some((c) => c.on === "server"), "A new workspace fetches its own remotes");
+  console.log("Progressive loading: Git's refs at once, cached status, stable order, no spinner, background fetch with prune, safe actions, failure recovery, and workspace switching passed.");
 
   const full = await history.namespace.history(fixtureRoot, [m], 0, 100);
   assert.equal(full.commits.length, 4);
@@ -844,6 +872,25 @@ try {
   deferred = true;
   lists.get("wt-graph-rows").render({ start: 0, end: g.rows.length });
   deferred = false;
+
+  // New tips (a fetch, a commit) keep the old graph on screen, with no notice, until the
+  // new history replaces it in one step; the scroll position stays.
+  const shownRows = g.rows;
+  let openHistory;
+  historyGate = new Promise((resolve) => { openHistory = resolve; });
+  g.visibleStart = 0;
+  scrollTarget = null;
+  g.configure(fixtureRoot, [remote], remote, graphCx, false);
+  await Promise.resolve();
+  assert.equal(g.rows, shownRows, "The old graph stays while the new history loads");
+  text.length = 0;
+  g.render(t);
+  assert(!text.includes("Loading history…"), "A background graph refresh shows no loading notice");
+  openHistory(); historyGate = null; await settle();
+  assert.notEqual(g.rows, shownRows);
+  assert.deepEqual(new Set(g.rows.map((r) => r.sha)), new Set([c, a]));
+  assert.equal(scrollTarget, null, "A refresh at the top does not scroll");
+  g.configure(fixtureRoot, refs.rows, mainRef, graphCx, true); await settle();
 
   const popup = new main.namespace.default();
   popup.init({}, { ...graphCx, spawn() {} });

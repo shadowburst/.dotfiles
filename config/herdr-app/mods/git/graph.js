@@ -64,7 +64,11 @@ export class Graph {
       if (reveal) this.reveal(cx);
       return;
     }
-    const anchor = !reveal && this.rows[this.visibleStart ?? 0]?.sha;
+    // Same repository: the old commits stay on screen until the new ones replace them in
+    // one step, and the top visible commit keeps its place (at the very top, new commits show).
+    const keep = repo === this.repo && on === this.machine && this.rows.length > 0;
+    const top = this.visibleStart ?? 0;
+    const anchor = keep && !reveal && top > 0 ? this.rows[top]?.sha : null;
     const seeking = Boolean(this.pending);
     const count = Math.max(PAGE, this.commits.length);
     if (repo !== this.repo) this.details = null;
@@ -73,29 +77,38 @@ export class Graph {
     this.sourceKey = key;
     this.tips = tips;
     this.version++;
-    this.commits = [];
-    this.rows = [];
+    if (!keep) {
+      this.commits = [];
+      this.rows = [];
+      this.visibleStart = 0;
+      this.visibleEnd = 0;
+    }
     this.more = Boolean(tips.length);
     this.loading = false;
     this.error = "";
     this.cancelled = false;
-    this.visibleEnd = 0;
-    this.pending = reveal || !anchor || seeking ? selected?.sha : null;
-    this.load(cx, count, anchor);
+    this.pending = reveal || !keep || seeking ? selected?.sha : null;
+    if (!this.more) { this.commits = []; this.rows = []; }
+    this.load(cx, count, anchor, keep);
   }
 
-  load(cx, count = PAGE, anchor) {
+  // `replace`: load from the first commit into a new list, shown once its first page is in.
+  load(cx, count = PAGE, anchor = null, replace = false) {
     if (this.loading || !this.more) return;
     this.cancelled = false;
     this.error = "";
     this.loading = true;
+    this.refreshing = replace;
     const version = this.version;
+    let commits = replace ? [] : this.commits;
     cx.spawn(async (cx) => {
       try {
         do {
-          const result = await history(this.repo, this.tips, this.commits.length, count, this.machine);
+          const result = await history(this.repo, this.tips, commits.length, count, this.machine);
           if (version !== this.version) return;
-          this.commits.push(...result.commits);
+          commits.push(...result.commits);
+          this.commits = commits;
+          this.refreshing = false;
           this.more = result.more;
           const graph = layout(this.commits);
           this.rows = graph.rows;
@@ -103,7 +116,8 @@ export class Graph {
           this.chain = firstParents(this.commits, this.selected?.sha);
           const at = this.rows.findIndex((r) => r.sha === (this.pending || anchor));
           if (at >= 0) {
-            this.scroll.scroll_to_item(at, this.pending ? "center" : "top");
+            if (this.pending) this.scroll.scroll_to_item(at, "center");
+            else if (at !== this.visibleStart) this.scroll.scroll_to_item(at, "top");
             if (this.pending) this.cursor = this.pending;
             this.pending = null;
             anchor = null;
@@ -115,13 +129,15 @@ export class Graph {
       } catch (e) {
         if (version === this.version) this.error = String(e.message ?? e);
       } finally {
-        if (version === this.version) { this.loading = false; cx.notify(); }
+        if (version === this.version) { this.loading = false; this.refreshing = false; cx.notify(); }
       }
     });
-    cx.notify();
+    if (!replace) cx.notify();
   }
 
   cancel(cx) {
+    // The old rows belong to the old tips: older pages of the new tips cannot follow them.
+    if (this.refreshing) { this.commits = []; this.rows = []; this.refreshing = false; }
     this.version++;
     this.loading = false;
     this.pending = null;
@@ -270,6 +286,8 @@ export class Graph {
 
   render(t) {
     const rows = this.rows;
+    // A background refresh keeps the old graph on screen with no notice.
+    const busy = this.loading && !this.refreshing;
     const totalWidth = Math.max(620, this.width + LABELS + 240 + AUTHOR + DATE);
     const list = div().flex_1().min_h(0).relative().overflow_x_scrollbar()
       .child(v_flex().w_full().min_w(totalWidth).h_full().relative()
@@ -291,10 +309,10 @@ export class Graph {
       .child(v_flex().flex_1().min_h(0).relative()
         .child(rows.length ? list : div().flex_1().flex().items_center().justify_center().text_color(t.dim)
           .child(this.loading || this.error ? "" : this.refs.length ? "No commits yet." : "No branch matches."))
-        .when(Boolean(this.loading || this.error), (el) => el.child(h_flex().absolute().bottom(8).left(8).right(16).px(8).py(4).gap(8).items_center()
+        .when(Boolean(busy || this.error), (el) => el.child(h_flex().absolute().bottom(8).left(8).right(16).px(8).py(4).gap(8).items_center()
           .rounded(6).border(1).border_color(t.border).bg(t.popover).text_size(11).text_color(this.error ? t.blocked : t.muted)
           .child(div().flex_1().min_w(0).truncate().child(this.error || (this.pending ? `Finding ${rowName(this.selected)}…` : "Loading history…")))
-          .when(this.loading, (el) => el.child(action("wt-graph-cancel", "Cancel", (cx) => this.cancel(cx))))
+          .when(busy, (el) => el.child(action("wt-graph-cancel", "Cancel", (cx) => this.cancel(cx))))
           .when(Boolean(this.error), (el) => el.child(action("wt-graph-retry", "Retry", (cx) => this.load(cx)))))))
       .when(Boolean(this.details), (el) => el.child(this.detailsView(t, action)));
   }

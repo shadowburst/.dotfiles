@@ -27,7 +27,7 @@ import { h_flex, v_flex, h_resizable, resizable_panel, Button, Combobox, Input, 
 import { closeOverlay, focused, panes, props, run, settings, shared, spaces, theme } from "herdr";
 import {
   AGENT_KINDS, PREVIEW_MODES, attach, detectRepo, loadBranches,
-  commit, generateCommit, lastFetch, loadConfig, loadFileDiff, loadOpencodeModels, loadPreview, loadRows, mergeBase, prColor, pull, push, rowKey, rowName, rowRef, uniqueName,
+  commit, fetchRemotes, generateCommit, lastFetch, loadConfig, loadFileDiff, loadOpencodeModels, loadPreview, loadRows, mergeBase, prColor, pull, push, rowKey, rowName, rowRef, uniqueName,
 } from "./data.js";
 import { Job } from "./job.js";
 import { Graph } from "./graph.js";
@@ -49,6 +49,33 @@ const store = (key, fallback) => {
     return fallback;
   }
 };
+
+// The rows come from Git's refs; wt's status and the forge's PRs are slower. The last ones
+// seen are kept per repository and shown on the first draw, until the real ones replace them.
+const STATUS = ["dirty", "pr", "review"], DIVERGENCE = ["merged", "ahead", "behind"];
+const statusKey = (repo) => `status:${JSON.stringify([repo.machine ?? null, repo.root])}`;
+
+function cachedStatus(repo, list) {
+  const cache = store(statusKey(repo), null);
+  if (!cache) return list;
+  for (const r of list.rows) {
+    const old = cache.rows?.[rowKey(r)];
+    if (!old) continue;
+    for (const k of STATUS) r[k] = old[k];
+    // Ahead and behind belong to a commit: a moved branch waits for wt.
+    if (old.sha === r.sha) for (const k of DIVERGENCE) r[k] = old[k];
+  }
+  return { ...list, def: list.def || cache.def || "" };
+}
+
+function saveStatus(repo, def, rows) {
+  const text = JSON.stringify({ def, rows: Object.fromEntries(rows.filter((r) => !r.pending).map((r) =>
+    [rowKey(r), Object.fromEntries(["sha", ...STATUS, ...DIVERGENCE].map((k) => [k, r[k]]))])) });
+  if (localStorage.getItem(statusKey(repo)) !== text) localStorage.setItem(statusKey(repo), text);
+}
+
+// The open popup fetches again only when the last fetch is older than this.
+const FETCH_AGE = 60_000;
 
 // The last lines of a command's output: a failed task's reason, for the status line.
 const brief = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
@@ -105,6 +132,7 @@ export default class Worktrees extends View {
     this.preview = 0;
     this.scroll = 0;
     this.previews = {};
+    this.shownPreviews = {}; // the last file list of each row, whatever its commit
     this.opened = new Set(); // the open files of the Diff and Changes tabs
     this.fileDiffs = {}; // CodeDiff's rows by blob pair: null while it loads
     this.fileCursor = 0;
@@ -231,7 +259,8 @@ export default class Worktrees extends View {
       await this.reload(cx);
       if (this.repo !== repo) return;
       if (props()?.action === "remove" && this.view === "list") this.openRemove(cx);
-      // PR numbers need the network: after the first draw.
+      // The network, after the first draw: the remotes' new refs, and the PR numbers.
+      this.autoFetch(cx);
       const full = await loadRows(repo.root, true, repo.machine);
       if (this.repo !== repo) return;
       const locals = new Map(this.rows.filter((r) => !r.remote).map((r) => [r.branch, r]));
@@ -239,7 +268,24 @@ export default class Worktrees extends View {
         const mine = !r.remote && locals.get(r.branch);
         if (mine) Object.assign(mine, { pr: r.pr, review: r.review });
       }
+      saveStatus(repo, this.def, this.rows);
       cx.notify();
+    });
+  }
+
+  // Fetches every remote (with prune, as Fetch all) in the background, then reloads once.
+  // The list shows Git's refs from the last fetch meanwhile. A recent fetch is enough.
+  autoFetch(cx) {
+    const repo = this.repo;
+    if (!repo || this.fetching || (this.fetched && Date.now() - this.fetched < FETCH_AGE)) return;
+    this.fetching = "auto";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await fetchRemotes(repo.root, repo.machine);
+      if (this.fetching === "auto") this.fetching = false;
+      if (this.repo !== repo) return;
+      if (!r.ok) this.setMessage(`Fetch failed: ${brief(r.err)}`, false);
+      await this.reload(cx);
     });
   }
 
@@ -266,28 +312,34 @@ export default class Worktrees extends View {
     });
   }
 
-  async reload(cx, localOnly = false) {
-    if (this.reloading === this.repo) return;
+  // Reads the rows again and swaps them in at once: no loading state, so a reload that
+  // finds the same data changes nothing on screen. `fast`: Git's refs only, with the
+  // cached status (the first draw). A reload asked during another one runs after it.
+  async reload(cx, fast = false) {
+    if (this.reloading === this.repo) { this.reloadAgain = true; return; }
     const repo = this.repo;
     this.reloading = repo;
-    this.loadingRemotes = !localOnly;
-    cx.notify();
-    // Git's name catalog is cheap and keeps new names unique before remote rows arrive.
-    const [r, names, fetched] = await Promise.all([loadRows(repo.root, false, repo.machine, !localOnly), loadBranches(repo.root, repo.machine), localOnly ? this.fetched : lastFetch(repo.root, repo.machine)]);
+    this.reloadAgain = false;
+    const [r, names, fetched] = await Promise.all([loadRows(repo.root, false, repo.machine, !fast), loadBranches(repo.root, repo.machine), lastFetch(repo.root, repo.machine)]);
     if (this.repo !== repo) return;
+    this.reloading = false;
     const before = this.current() && rowKey(this.current());
     if (r.error) this.setMessage(r.error, false);
-    else { this.setRows(r.def, attach(r.rows, repo.machine)); this.names = names; }
+    else {
+      const list = fast ? cachedStatus(repo, r) : r;
+      this.setRows(list.def, attach(list.rows, repo.machine));
+      this.names = names;
+      if (!fast) saveStatus(repo, this.def, this.rows);
+    }
     this.fetched = fetched;
-    this.reloading = false;
-    this.loadingRemotes = false;
     this.loadPreview(cx, true, !before || before !== (this.current() && rowKey(this.current())));
     cx.notify();
+    if (this.reloadAgain) return this.reload(cx);
   }
 
   fetchAll(cx) {
     if (this.fetching) return;
-    this.fetching = true;
+    this.fetching = "manual";
     const repo = this.repo;
     cx.spawn(async (cx) => {
       const r = await this.task(repo, { kind: "worktree-fetch", title: `Fetch · ${repo.name}`, argv: ["git", "fetch", "--all", "--prune"] });
@@ -491,8 +543,9 @@ export default class Worktrees extends View {
     cx.notify();
   }
 
-  previewKey(r, mode = this.preview) {
-    return JSON.stringify([this.repo.machine, this.repo.root, mode, rowKey(r), r.sha]);
+  // `exact: false`: the row's key for any commit (see shownPreviews).
+  previewKey(r, mode = this.preview, exact = true) {
+    return JSON.stringify([this.repo.machine, this.repo.root, mode, rowKey(r), ...(exact ? [r.sha] : [])]);
   }
 
   loadPreview(cx, refresh = false, reveal = false) {
@@ -509,6 +562,7 @@ export default class Worktrees extends View {
     if (!(key in this.previews)) this.previews[key] = null;
     cx.spawn(async (cx) => {
       const p = this.previews[key] = await loadPreview(repo.root, this.def, r, mode, repo.machine);
+      this.shownPreviews[this.previewKey(r, mode, false)] = p;
       for (const f of p.files) if (this.opened.has(this.openKey(r, mode, f))) this.loadFile(p, f, cx);
       cx.notify();
     });
@@ -526,7 +580,8 @@ export default class Worktrees extends View {
   // the row that the Commit view commits. Null on the Graph tab, or while it loads.
   previewFiles() {
     const [r, mode] = this.view === "commit" ? [this.sel, CHANGES] : [this.current(), this.preview];
-    const p = r && mode !== 0 ? this.previews[this.previewKey(r, mode)] : null;
+    // A branch that moved keeps its last list on screen until the new one is ready.
+    const p = r && mode !== 0 ? this.previews[this.previewKey(r, mode)] ?? this.shownPreviews[this.previewKey(r, mode, false)] : null;
     return p ? { r, p, mode } : null;
   }
 
@@ -813,10 +868,10 @@ export default class Worktrees extends View {
         const machine = spaces().find((s) => s.id === value)?.machine ?? null;
         const repo = await detectRepo(callerFolder(value), machine);
         if (!repo) throw new Error("Cannot read this workspace's Git repository. Check its folder and machine connection.");
-        const [names, list] = await Promise.all([loadBranches(repo.root, machine), loadRows(repo.root, false, machine, false)]);
-        if (list.error) throw new Error(list.error);
+        const [names, fast] = await Promise.all([loadBranches(repo.root, machine), loadRows(repo.root, false, machine, false)]);
+        if (fast.error) throw new Error(fast.error);
+        const list = cachedStatus(repo, fast);
         this.repo = repo;
-        this.loadingRemotes = false;
         this.machine = machine;
         this.opencode = store(this.modelCacheKey(), null);
         this.opencodeError = "";
@@ -826,6 +881,7 @@ export default class Worktrees extends View {
         this.view = "new";
         this.rows = [];
         this.previews = {};
+        this.shownPreviews = {};
         this.filter.set_value("");
         this.setRows(list.def, attach(list.rows, machine));
         this.base.set_value(names.names.includes(repo.base) ? repo.base : names.names[0] ?? "");
@@ -833,7 +889,10 @@ export default class Worktrees extends View {
         this.setMessage("", false);
         this.setField(this.fields().indexOf("workspace"));
         this.refreshOpencode(cx);
-        cx.spawn((cx) => this.reload(cx));
+        cx.spawn(async (cx) => {
+          await this.reload(cx);
+          if (this.repo === repo) this.autoFetch(cx);
+        });
       } catch (e) {
         this.setMessage(String(e.message ?? e), false);
       }
@@ -1260,7 +1319,8 @@ export default class Worktrees extends View {
   }
 
   footer(t, actions) {
-    const loading = this.fetching ? "Fetching remotes…" : this.loadingRemotes ? "Loading remote branches…" : "";
+    // The fetch on open shows only on the Fetch button: the list is already usable.
+    const loading = this.fetching === "manual" ? "Fetching remotes…" : "";
     const error = this.message && !this.ok;
     const text = this.busy || (error ? this.message : loading || this.message);
     const spinning = Boolean(this.busy || (!error && loading));
