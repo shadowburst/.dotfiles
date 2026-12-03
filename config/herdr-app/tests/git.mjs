@@ -202,7 +202,7 @@ Object.assign(view, {
     { id: "b", name: "B", models: [{ id: "one", name: "One via B", variants: ["low"] }, { id: "two", name: "Two", variants: ["low"] }] },
   ],
   cfg: { agents: { claude: { models: ["sonnet", "opus"], efforts: ["high", "low"] }, codex: {} } },
-  choiceHandles: Object.fromEntries(["workspace", "agent", "model", "effort", "branch", "base", "launch", "back"].map((f) => [f, handle])),
+  choiceHandles: Object.fromEntries(["workspace", "agent", "model", "effort", "branch", "base", "launch"].map((f) => [f, handle])),
   choiceSearch: state(), choiceQuery: "", choiceScroll: { scroll_to_item(i) { scrolledTo = i; } },
   prompt: handle, branch: handle, base: state({ value: "main" }), savePrefs() {}, saveDraft() {},
 });
@@ -415,12 +415,10 @@ view.showChoice("base", true, cx);
 assert.equal(view.choiceQuery, "", "Clear the previous field's query on open");
 assert.equal(view.options("base").length, 3, "Searching must not alter the available branch catalog");
 view.choiceKey("tab", cx);
-assert.equal(view.fields()[view.field], "back", "Tab reaches Back after Base");
-view.tab(1, cx);
-assert.equal(view.fields()[view.field], "workspace", "Tab wraps after Back");
+assert.equal(view.fields()[view.field], "workspace", "Tab wraps after Base: the form has no Back button");
 view.handle = { is_focused: () => false };
 view.view = "new";
-view.choiceHandles = Object.fromEntries(["workspace", "agent", "model", "effort", "branch", "base", "launch", "back"].map((field) => [field, { focus() {}, is_focused: () => field === "base" }]));
+view.choiceHandles = Object.fromEntries(["workspace", "agent", "model", "effort", "branch", "base", "launch"].map((field) => [field, { focus() {}, is_focused: () => field === "base" }]));
 view.field = view.fields().indexOf("base");
 view.key({ key_char: "f", keystroke: "f", modifiers: {} }, cx);
 assert.equal(view.dropdown, "base", "Typing on a focused selector opens autocomplete without an extra click");
@@ -514,7 +512,7 @@ Object.assign(branchView, {
 assert(!branchView.fields().includes("launch"), "Skip disabled Start when the task is empty");
 branchView.prompt.set_value("Fix this");
 branchView.prompt.emit("change", branchCx);
-branchView.choiceHandles = Object.fromEntries(["workspace", "agent", "model", "effort", "branch", "base", "launch", "back"].map((f) => [f, {
+branchView.choiceHandles = Object.fromEntries(["workspace", "agent", "model", "effort", "branch", "base", "launch"].map((f) => [f, {
   focus() { focusedField = f; }, is_focused: () => focusedField === f,
 }]));
 branchView.branch.focus = () => { focusedField = "branch-input"; };
@@ -562,7 +560,7 @@ assert.equal(branchView.branch.value(), "feat/s", "Tab must not accept the highl
 assert.equal(branchView.dropdown, null);
 assert.equal(focusedField, "base");
 branchView.tab(1, branchCx);
-assert.equal(focusedField, "back");
+assert.equal(focusedField, "workspace");
 branchView.tab(-1, branchCx);
 assert.equal(focusedField, "base");
 branchView.setField(branchView.fields().indexOf("launch"));
@@ -594,8 +592,6 @@ assert.equal(buttons.get("btn-launch").disabled[0], false);
 launchSpec = null;
 buttons.get("btn-launch").on_click[0]({}, branchCx);
 assert.equal(launchSpec.branch, "fix/custom", "The native Start button keeps the existing submit path");
-branchView.formActions(branchView.ui({}));
-assert.equal(buttons.get("btn-back").track_focus[0], branchView.choiceHandles.back, "Back uses a native keyboard-operable button too");
 branchView.base.set_value("missing");
 launchSpec = null;
 branchView.submitNew(branchCx);
@@ -724,7 +720,7 @@ try {
   assert(progressive.rows.some((r) => r.remote === "origin" && r.branch === "feature"), "The first draw has the remote rows from Git's refs");
   assert(progressive.names.local.has("main"), "Local branch choices are ready during status loading");
   text.length = 0; icons.length = 0;
-  progressive.footer({}, []);
+  progressive.footer({}, progressive.ui({}));
   assert(!icons.includes("mods/workspace-chrome/spinner.svg") && !text.some((s) => /Loading/.test(s)), "A status load shows no spinner: the rows swap in place");
   progressive.openAction("remove", progressiveCx);
   assert.equal(progressive.view, "list", "Do not allow destructive actions before worktree status is ready");
@@ -833,6 +829,28 @@ try {
   assert.equal(shallow.commits.length, 1);
   assert.equal(shallow.commits[0].parents.length, 0, "Shallow boundaries do not invent unavailable parents");
   await rm(`${fixtureRoot}/.git/shallow`);
+  // Compact: the visible tips only, linked through the commits it hides.
+  const compact = await history.namespace.history(fixtureRoot, [m, b], 0, 100, null, true);
+  assert.deepEqual(Array.from(history.namespace.collapse(compact.commits, new Set([m, b])), (x) => [x.sha, [...x.parents]]), [[m, [b]], [b, []]],
+    "Compact keeps the visible tips and links them through hidden commits");
+  assert.deepEqual(Array.from(history.namespace.collapse(compact.commits, new Set([m, b])), (x) => [...x.gaps]), [[], []], "A link to a real parent is solid");
+  const skipping = await history.namespace.history(fixtureRoot, [m, a], 0, 100, null, true);
+  const skipped = history.namespace.collapse(skipping.commits, new Set([m, a]));
+  assert.deepEqual(Array.from(skipped, (x) => [x.sha, [...x.parents], [...x.gaps]]), [[m, [a], [a]], [a, [], []]], "A link through hidden commits is a gap");
+  const dashed = history.namespace.layout(skipped).rows;
+  assert(dashed[0].edges.every((e) => e.gap) && dashed[1].edges.every((e) => e.gap), "Every segment of a gap link is dashed, also where it ends");
+  const bare = await mkdtemp(`${fixtureRoot}-compact-`);
+  try {
+    const bg = (...args) => { const r = spawnSync("git", args, { cwd: bare, encoding: "utf8", env: gitEnv }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    bg("init", "--initial-branch=main");
+    for (const n of ["one", "two", "three"]) bg("commit", "--allow-empty", "-m", n);
+    bg("tag", "v1", "HEAD~2");
+    const tip = bg("rev-parse", "HEAD");
+    const r = await history.namespace.history(bare, [tip], 0, 100, null, true);
+    assert.deepEqual(Array.from(history.namespace.collapse(r.commits, new Set([tip])), (x) => x.sha), [tip], "Compact skips commits without a branch, tagged ones too");
+  } finally {
+    await rm(bare, { recursive: true, force: true });
+  }
 
   const tasks = [], polling = [];
   let focusedHandle, scrollTarget;
@@ -861,6 +879,14 @@ try {
   const oldScroll = scrollTarget;
   g.configure(fixtureRoot, refs.rows, mainRef, graphCx, false);
   assert.equal(scrollTarget, oldScroll, "A badge refresh does not reset manual scrolling");
+  gitCalls.length = 0;
+  g.toggleCompact(graphCx);
+  await settle();
+  assert(g.compact && gitCalls.some((c) => c.args[0] === "log" && c.args.includes("--simplify-by-decoration")), "z loads the compact history");
+  assert.deepEqual(new Set(g.rows.map((r) => r.sha)), new Set([m, b, c, a, detached]), "Every branch tip keeps its line");
+  g.toggleCompact(graphCx);
+  await settle();
+  assert(!g.compact && g.rows.length === 5 && !gitCalls.at(-1).args.includes("--simplify-by-decoration"), "z again shows every commit");
   g.pressRefs = g.refs; g.pressSelected = g.selected;
   g.pressX = graph.namespace.SHA + g.width + 28;
   g.click(m, graphCx);
@@ -1346,12 +1372,17 @@ try {
   assert(popup.ok && /Pushed main/.test(popup.message), popup.message);
   assert(hcCalls.some((args) => args[0] === "run" && args.includes("task.title=Force push · main")), "Push runs as a task that outlives the window");
   assert.equal(at(remote)("rev-parse", "main"), fg("rev-parse", "main"));
+  popup.key({ key_char: "?", modifiers: { shift: true }, keystroke: "shift-/" }, cx);
+  assert(popup.help, "? shows the key list");
+  popup.key({ key_char: "p", modifiers: {}, keystroke: "p" }, cx);
+  assert(popup.help && !popup.busy, "List keys do nothing while the key list shows");
+  popup.escape(cx);
+  assert(!popup.help && popup.view === "list", "Esc closes only the key list");
   popup.cursor = 1;
   popup.listKey("P", cx);
   assert(/only on origin/.test(popup.message), "A remote-only row is not pushed");
   popup.listKey("c", cx);
   assert.equal(popup.view, "commit");
-  assert.equal(popup.commitActions(popup.ui({})).length, 1, "A remote-only row offers only Back");
   popup.submitCommit(cx);
   assert.equal(popup.busy, null, "A remote-only row cannot be committed");
   console.log("Push and commit: upstream setup, rejection and force with lease, AI diff and textgen prompt, commit of all changes, and c/P keys passed.");

@@ -1,9 +1,11 @@
 // Git: a native popup for the repository: its worktrees, branches, history and changes.
 // The list of worktrees and branches is the home view; n, m, a and x open the New, Merge, Adopt and
-// Remove views for the selected row (on a remote row, x deletes that remote branch). Every view has its buttons at the bottom.
+// Remove views for the selected row (on a remote row, x deletes that remote branch). The views have
+// no action buttons: ? shows every key (HELP), and the footer shows only the status.
 // Adopt is for a finished task: the worktree goes, and the main checkout switches to its
 // branch, with its uncommitted changes.
-// / filters both panes, H and L (or [ and ]) change the preview, also from a focused preview, p pulls the selected branch,
+// / filters both panes, H and L (or [ and ]) change the preview, also from a focused preview, z shows
+// one graph line per branch (compact), p pulls the selected branch,
 // Diff and Changes list the files, closed: a click, or Enter and Space with j and k in
 // the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua). The
 // Commit view shows the same Changes list beside the message,
@@ -41,6 +43,68 @@ const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const OWN = (name) => `mods/git/${name}.svg`;
 const CHANGES = PREVIEW_MODES.indexOf("changes");
+
+// The key list that ? shows. Keys are split on spaces, one chip each; keep it in step with key().
+const HELP = [
+  { id: "list", title: "Branches", rows: [
+    ["j k ↓ ↑", "Select the next or previous branch"],
+    ["g G", "Select the first or last branch"],
+    ["↵", "Open the worktree, or check out the branch"],
+    ["/", "Filter the branches"],
+    ["n", "New worktree"],
+    ["c", "Commit every change"],
+    ["p", "Pull"],
+    ["P", "Push"],
+    ["f", "Fetch all remotes"],
+    ["m", "Merge"],
+    ["a", "Adopt into the main checkout"],
+    ["x d", "Remove the worktree (on a remote branch: delete it there)"],
+    ["X", "Remove the worktree and its branch"],
+    ["q Esc", "Close"],
+  ] },
+  { id: "preview", title: "Preview", rows: [
+    ["H L [ ]", "Previous or next tab: Graph, Diff, Changes"],
+    ["z", "Graph: one line per branch, or every commit"],
+    ["Tab ⇧Tab", "Move the keyboard between the list and the preview"],
+    ["Ctrl-d Ctrl-u", "Scroll the preview"],
+  ] },
+  { id: "graph", title: "Focused graph", rows: [
+    ["j k g G", "Select a commit"],
+    ["↵", "Show the commit's details"],
+    ["r", "Go back to the selected branch"],
+    ["Esc", "Close the details"],
+  ] },
+  { id: "files", title: "Focused Diff and Changes", rows: [
+    ["j k g G", "Select a file"],
+    ["↵ Space o", "Open or close the file's diff"],
+  ] },
+  { id: "filter", title: "Filter", rows: [
+    ["↓ ↑ Ctrl-j Ctrl-k", "Select the next or previous branch"],
+    ["↵", "Keep the filter and go back to the list"],
+    ["Esc", "Clear the filter"],
+  ] },
+  { id: "new", title: "New worktree", rows: [
+    ["Tab ⇧Tab", "Next or previous field"],
+    ["↵ Space ↓ ↑", "Open a choice"],
+    ["Ctrl-↵", "Start"],
+    ["Esc", "Back to the list"],
+  ] },
+  { id: "commit", title: "Commit", rows: [
+    ["Ctrl-↵", "Commit"],
+    ["Ctrl-g", "Generate the message"],
+    ["Tab", "Move between the message and the changes"],
+    ["Esc", "Back to the list"],
+  ] },
+  { id: "confirm", title: "Merge, Remove, Adopt, Push", rows: [
+    ["↵ y", "Confirm (Merge: ↵ only)"],
+    ["n Esc", "Cancel (Merge: Esc only)"],
+    ["Esc", "While it runs: close the popup, the task goes on"],
+    ["↵", "After a failure: back to the list"],
+  ] },
+  { id: "help", title: "This list", rows: [
+    ["?", "Show or close"],
+  ] },
+];
 
 const store = (key, fallback) => {
   try {
@@ -151,12 +215,13 @@ export default class Worktrees extends View {
     this.previewHandle = cx.focus_handle();
     this.graph = new Graph(cx, (key, cx) => this.selectRef(key, cx));
     this.choiceScroll = VirtualListScrollHandle.new();
-    this.choiceHandles = Object.fromEntries([...CHOICES, "launch", "back"].map((f) => [f, cx.focus_handle()]));
+    this.choiceHandles = Object.fromEntries([...CHOICES, "launch"].map((f) => [f, cx.focus_handle()]));
     this.choiceSearch = InputState.new({ placeholder: "Type to search…" });
     this.choiceSearch.on("change", (_e, cx) => this.filterChoices(cx));
     this.choiceQuery = "";
     this.choiceWidths = {};
     this.dropdown = null;
+    this.help = false; // the key list (?) shows in place of the view
 
     this.filter = InputState.new({ placeholder: "Filter branches" });
     this.filter.on("change", (_e, cx) => {
@@ -694,6 +759,7 @@ export default class Worktrees extends View {
       case "P": return this.pushCurrent(cx);
       case "c": return this.openCommit(cx);
       case "f": return this.fetchAll(cx);
+      case "z": return this.toggleCompact(cx);
       case "/": return this.startFilter(cx);
       case "enter": return this.open(cx);
       case "n": return this.openNew(cx);
@@ -704,6 +770,20 @@ export default class Worktrees extends View {
         return this.openAction("remove", cx);
       case "q": return this.close();
     }
+  }
+
+  // The graph's one line per branch; from the Diff or Changes tab, it also shows the graph.
+  toggleCompact(cx) {
+    this.graph.toggleCompact(cx);
+    if (this.preview !== 0) this.setPreview(0, cx);
+    cx.notify();
+  }
+
+  showHelp(on, cx) {
+    this.help = on;
+    if (!on && this.view === "new") this.setField(this.field);
+    else this.handle.focus();
+    cx.notify();
   }
 
   // The local branch that tracks a remote row: opening the remote row opens it.
@@ -862,7 +942,7 @@ export default class Worktrees extends View {
   // Tab follows the composer, then the branch settings below it.
   fields() {
     const shown = (f) => f === "agent" || (this.agent === "opencode" && f === "model") || this.options(f).length > 0;
-    return ["workspace", "prompt", ...CHOICES.filter((f) => !["workspace", "branch", "base"].includes(f) && shown(f)), ...(this.canStart() ? ["launch"] : []), "branch", "base", "back"];
+    return ["workspace", "prompt", ...CHOICES.filter((f) => !["workspace", "branch", "base"].includes(f) && shown(f)), ...(this.canStart() ? ["launch"] : []), "branch", "base"];
   }
 
   setField(i) {
@@ -1168,7 +1248,8 @@ export default class Worktrees extends View {
     const m = e.modifiers;
     const typed = e.key_char?.length === 1 && e.key_char > " " && !m.control && !m.alt && !m.platform;
     const key = typed ? e.key_char : e.keystroke;
-    if (this.busy || key === "tab" || key === "shift-tab" || key === "escape") return;
+    if (key === "?" || (this.help && key === "q")) return this.showHelp(!this.help, cx);
+    if (this.help || this.busy || key === "tab" || key === "shift-tab" || key === "escape") return;
     // A focused pane keeps its navigation keys; every other key acts as in the list.
     if (graphFocus && this.graph.key(key, cx)) return;
     if (previewFocus) {
@@ -1203,7 +1284,7 @@ export default class Worktrees extends View {
   }
 
   tabKey(step, cx) {
-    if (this.busy) return;
+    if (this.busy || this.help) return;
     if (this.view === "new") return this.tab(step, cx);
     if (this.view === "commit" && !refusal(this.sel, "commit")) {
       if (this.previewHandle.is_focused()) this.commitMsg.focus();
@@ -1220,6 +1301,7 @@ export default class Worktrees extends View {
   }
 
   escape(cx) {
+    if (this.help) return this.showHelp(false, cx);
     // A running action goes on without the popup.
     if (this.watching) return this.close();
     if (this.busy || this.running) return;
@@ -1231,6 +1313,7 @@ export default class Worktrees extends View {
   }
 
   enter(cx) {
+    if (this.help) return;
     if (this.view === "list" && this.filtering) return this.stopFilter(false, cx);
     if (this.view === "merge") return this.failed ? this.back(cx) : this.confirm(cx);
   }
@@ -1241,16 +1324,16 @@ export default class Worktrees extends View {
     this.graph.enabled = this.view === "list" && this.preview === 0;
     const t = theme();
     const ui = this.ui(t);
-    let body, actions;
-    if (this.repo === undefined) [body, actions] = [this.emptyView(t, "Looking for the repository…", true), [ui.button("close", "Close", "Esc", (cx) => this.close())]];
-    else if (!this.repo) [body, actions] = [v_flex().size_full().gap(16)
+    let body;
+    if (this.help) body = this.helpView(t, ui);
+    else if (this.repo === undefined) body = this.emptyView(t, "Looking for the repository…", true);
+    else if (!this.repo) body = v_flex().size_full().gap(16)
       .child(div().w(240).child(this.choiceView("workspace", true, t)))
-      .child(this.emptyView(t, `Not a Git repository: ${callerFolder(this.workspace) ?? "no folder"}`)),
-      [ui.button("close", "Close", "Esc", () => this.close())]];
-    else if (this.view === "new") [body, actions] = [this.formView(t, ui), this.formActions(ui)];
-    else if (this.view === "commit") [body, actions] = [this.commitView(t, ui), this.commitActions(ui)];
-    else if (this.view !== "list") [body, actions] = [this.actionView(t, ui), this.actionActions(ui)];
-    else [body, actions] = [this.listView(t, ui), this.listActions(ui)];
+      .child(this.emptyView(t, `Not a Git repository: ${callerFolder(this.workspace) ?? "no folder"}`));
+    else if (this.view === "new") body = this.formView(t, ui);
+    else if (this.view === "commit") body = this.commitView(t, ui);
+    else if (this.view !== "list") body = this.actionView(t, ui);
+    else body = this.listView(t, ui);
 
     return v_flex()
       .id("worktrees")
@@ -1260,6 +1343,7 @@ export default class Worktrees extends View {
       .on_action("wt_escape", (_e, cx) => this.escape(cx))
       .on_action("wt_enter", (_e, cx) => this.enter(cx))
       .on_action("wt_launch", (_e, cx) => {
+        if (this.help) return;
         if (this.view === "new") this.submitNew(cx);
         else if (this.view === "commit") this.submitCommit(cx);
       })
@@ -1288,7 +1372,7 @@ export default class Worktrees extends View {
       .text_color(t.foreground)
       .child(this.header(t, ui))
       .child(v_flex().flex_1().min_h(0).px(20).py(16).child(body))
-      .child(this.footer(t, actions));
+      .child(this.footer(t, ui));
   }
 
   // Small parts that every view draws the same way.
@@ -1299,7 +1383,7 @@ export default class Worktrees extends View {
     const button = (id, label, key, click, kind = "", disabled = false) => {
       const [bg, fg, border] = kind === "primary" ? [t.solid, t.solid_foreground, t.solid]
         : kind === "danger" ? [t.blocked, t.background, t.blocked] : [t.raised, t.foreground, t.border];
-      const action = this.view === "new" && ["launch", "back"].includes(id);
+      const action = this.view === "new" && id === "launch";
       return (action ? Button.new(`btn-${id}`).track_focus(this.choiceHandles[id]).disabled(disabled) : h_flex().id(`btn-${id}`))
         .flex().flex_none().h(32).px(12).gap(8).items_center().rounded(8)
         .border(1).border_color(border).bg(bg).text_color(fg).font_medium().text_size(12.5)
@@ -1317,8 +1401,8 @@ export default class Worktrees extends View {
   }
 
   header(t, ui) {
-    const title = { list: "Git", new: "New worktree", merge: "Merge worktree", adopt: "Adopt worktree", remove: "Remove worktree", commit: "Commit", push: "Push rejected" }[this.view] ?? "Git";
-    const icon = { new: ICON("plus"), merge: ICON("git-compare"), adopt: ICON("circle-check"), remove: ICON("archive"), commit: OWN("git-commit"), push: OWN("upload") }[this.view] ?? ICON("git-branch");
+    const title = this.help ? "Keys" : { list: "Git", new: "New worktree", merge: "Merge worktree", adopt: "Adopt worktree", remove: "Remove worktree", commit: "Commit", push: "Push rejected" }[this.view] ?? "Git";
+    const icon = this.help ? OWN("keyboard") : { new: ICON("plus"), merge: ICON("git-compare"), adopt: ICON("circle-check"), remove: ICON("archive"), commit: OWN("git-commit"), push: OWN("upload") }[this.view] ?? ICON("git-branch");
     return h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
       .child(div().flex_none().size(34).rounded(9).bg(alpha(t.accent, 0.16)).flex().items_center().justify_center()
         .child(svg(icon).size(17).text_color(t.accent)))
@@ -1338,19 +1422,46 @@ export default class Worktrees extends View {
         .child("Esc"));
   }
 
-  footer(t, actions) {
+  // The status on the left; on the right, the key that lists every key.
+  footer(t, ui) {
     // The fetch on open shows only on the Fetch button: the list is already usable.
     const loading = this.fetching === "manual" ? "Fetching remotes…" : "";
     const error = this.message && !this.ok;
     const text = this.busy || (error ? this.message : loading || this.message);
     const spinning = Boolean(this.busy || (!error && loading));
     const color = spinning ? t.muted : this.ok ? t.ansi2 : t.blocked;
-    return h_flex().flex_none().h(60).px(20).gap(8).items_center().border_t(1).border_color(t.border).bg(alpha(t.background, 0.35))
+    return h_flex().flex_none().h(36).px(20).gap(8).items_center().border_t(1).border_color(t.border).bg(alpha(t.background, 0.35))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(12.5).text_color(color)
         .when(spinning, (el) => el.child(svg(ICON("spinner")).size(14).spin(900)))
         .when(Boolean(text) && !spinning, (el) => el.child(svg(ICON(this.ok ? "circle-check" : "x")).size(14)))
         .child(div().truncate().when(Boolean(text), (el) => el.tooltip(text)).child(text || "")))
-      .children(actions);
+      .child(h_flex().id("wt-help").flex_none().gap(6).items_center().px(6).py(3).rounded(5).cursor_pointer()
+        .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .accessibility_label(this.help ? "Close the key list" : "Show every key")
+        .on_click((_e, cx) => this.showHelp(!this.help, cx))
+        .child(ui.kbd("?")).child(this.help ? "Close" : "Keys"));
+  }
+
+  // Every key, by place: the current view's section first.
+  helpView(t, ui) {
+    const here = this.view === "list" ? "list" : this.view === "new" ? "new" : this.view === "commit" ? "commit" : "confirm";
+    const sections = [...HELP].sort((a, b) => (b.id === here) - (a.id === here));
+    const section = ({ id, title, rows }) => v_flex().flex_none().gap(2)
+      .child(div().pb(6).text_size(11.5).font_semibold().text_color(id === here ? t.accent : t.muted).child(title))
+      .children(rows.map(([keys, what]) => h_flex().min_h(24).gap(12).items_center()
+        .child(h_flex().flex_none().w(150).gap(4).items_center().flex_wrap()
+          .children(keys.split(" ").map((k) => ui.kbd(k, t.foreground))))
+        .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(what))));
+    // Two columns of about the same height: a section counts its rows and its title.
+    const size = (s) => s.rows.length + 2;
+    const total = sections.reduce((n, s) => n + size(s), 0);
+    let left = 0, half = 0;
+    while (half < sections.length && left + size(sections[half]) / 2 < total / 2) left += size(sections[half++]);
+    const column = (list) => v_flex().flex_1().min_w(0).gap(20).children(list.map(section));
+    return div().id("wt-help-list").size_full().overflow_y_scrollbar()
+      .child(h_flex().w_full().max_w(980).mx_auto().gap(40).items_start()
+        .child(column(sections.slice(0, half)))
+        .child(column(sections.slice(half))));
   }
 
   emptyView(t, text, loading = false) {
@@ -1360,21 +1471,6 @@ export default class Worktrees extends View {
   }
 
   // ---------------------------------------------------------------- list view
-
-  listActions(ui) {
-    const r = this.current();
-    const none = !r;
-    return [
-      ui.button("remove", "Remove", "x", (cx) => this.openAction("remove", cx), "", none || r.pending),
-      ui.button("merge", "Merge", "m", (cx) => this.openAction("merge", cx), "", none || r.pending),
-      ui.button("adopt", "Adopt", "a", (cx) => this.openAction("adopt", cx), "", none || r.pending),
-      ui.button("commit", "Commit", "c", (cx) => this.openCommit(cx), "", none || Boolean(refusal(r, "commit"))),
-      ui.button("pull", "Pull", "p", (cx) => this.pullCurrent(cx), "", none || r.pending || Boolean(r.remote) || !r.branch),
-      ui.button("push", "Push", "⇧P", (cx) => this.pushCurrent(cx), "", none || Boolean(refusal(r, "push"))),
-      ui.button("new", "New", "n", (cx) => this.openNew(cx)),
-      ui.button("open", r?.remote && !this.tracker(r) && this.names.local.has(r.branch) ? "New from remote" : r && !(this.tracker(r) ?? r).path ? "Check out" : "Open", "↵", (cx) => this.open(cx), "primary", none),
-    ];
-  }
 
   listView(t, ui) {
     const rows = this.visible();
@@ -1416,8 +1512,8 @@ export default class Worktrees extends View {
       .child(h_flex().flex_none().h(44).px(10).gap(10).items_center().border_b(1).border_color(t.border)
         .child(tabs)
         .child(div().flex_1())
-        .child(div().text_size(10.5).text_color(t.dim).child(this.fetched ? `Fetched ${new Date(this.fetched).toLocaleString()}` : "Fetch time unknown"))
-        .child(ui.button("fetch", this.fetching ? "Fetching…" : "Fetch all", "", (cx) => this.fetchAll(cx), "", Boolean(this.fetching))))
+        .child(div().text_size(10.5).text_color(t.dim)
+          .child(this.fetching ? "Fetching…" : this.fetched ? `Fetched ${new Date(this.fetched).toLocaleString()}` : "Fetch time unknown")))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6).child(code));
     return h_resizable("wt-list-preview").size_full()
       .child(resizable_panel().size(390).size_range(250).child(left))
@@ -1509,10 +1605,6 @@ export default class Worktrees extends View {
 
   // ---------------------------------------------------------------- new view
 
-  formActions(ui) {
-    return [ui.button("back", "Back", "Esc", (cx) => this.back(cx))];
-  }
-
   // The kit owns dropdown semantics and focus; the list owns its highlight.
   choiceView(f, on, t) {
     const editable = f === "branch";
@@ -1603,20 +1695,6 @@ export default class Worktrees extends View {
 
   // ---------------------------------------------------------------- merge, remove, push view
 
-  actionActions(ui) {
-    if (this.failed) return [ui.button("back", "Back", "↵", (cx) => this.back(cx), "primary")];
-    if (this.running) return this.watching ? [ui.button("hide", "Hide", "Esc", () => this.close())] : [];
-    if (refusal(this.sel, this.view)) return [ui.button("back", "Back", "Esc", (cx) => this.back(cx))];
-    if (this.view === "push") return [
-      ui.button("back", "Cancel", "n", (cx) => this.back(cx), "", Boolean(this.busy)),
-      ui.button("force", "Force push with lease", "↵", (cx) => this.confirm(cx), "danger", Boolean(this.busy)),
-    ];
-    if (this.view === "adopt") return [ui.button("back", "Cancel", "n", (cx) => this.back(cx)), ui.button("adopt", "Adopt", "↵", (cx) => this.confirm(cx), "primary")];
-    return this.view === "merge"
-      ? [ui.button("back", "Cancel", "Esc", (cx) => this.back(cx)), ui.button("merge", "Merge", "↵", (cx) => this.confirm(cx), "primary")]
-      : [ui.button("back", "Cancel", "n", (cx) => this.back(cx)), ui.button("remove", this.sel.remote ? `Delete from ${this.sel.remote}` : this.removeBranch ? "Remove with branch" : "Remove", "↵", (cx) => this.confirm(cx), "danger")];
-  }
-
   // The selected row as a card: name, folder, ahead/behind, changes and PR.
   rowCard(t, ui, r) {
     return h_flex().flex_none().gap(12).items_center().p(14).rounded(10).border(1).border_color(t.border).bg(t.background)
@@ -1678,16 +1756,6 @@ export default class Worktrees extends View {
   }
 
   // ---------------------------------------------------------------- commit view
-
-  commitActions(ui) {
-    const why = refusal(this.sel, "commit");
-    if (why) return [ui.button("back", "Back", "Esc", (cx) => this.back(cx))];
-    const empty = !this.commitMsg.value().trim();
-    return [
-      ui.button("back", "Cancel", "Esc", (cx) => this.back(cx), "", Boolean(this.busy)),
-      ui.button("commit", "Commit", "Ctrl ↵", (cx) => this.submitCommit(cx), "primary", Boolean(this.busy || this.generating) || empty),
-    ];
-  }
 
   // The Generate button: an accent pill with a sparkles icon, a spinner while textgen runs.
   aiButton(t, ui) {

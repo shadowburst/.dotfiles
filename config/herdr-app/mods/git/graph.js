@@ -2,7 +2,7 @@ import { div, image, svg, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Button, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { settings } from "herdr";
 import { rowKey, rowName } from "./data.js";
-import { commitDetails, firstParents, HEIGHT, history, laneX, layout, PAGE } from "./history.js";
+import { collapse, commitDetails, firstParents, HEIGHT, history, laneX, layout, PAGE } from "./history.js";
 import { Avatars } from "./avatars.js";
 
 export const SHA = 64;
@@ -30,9 +30,11 @@ export class Graph {
     this.detailsHandle = cx.focus_handle();
     this.scroll = VirtualListScrollHandle.new();
     this.detailsScroll = VirtualListScrollHandle.new();
-    this.commits = [];
+    this.commits = []; // as Git gives them: pagination counts these
+    this.shown = []; // the commits drawn: all of them, or the branch tips when compact
     this.rows = [];
     this.refs = [];
+    this.compact = localStorage.getItem("graph:compact") === "1";
     this.chain = new Set();
     this.version = 0;
     this.width = 40;
@@ -59,9 +61,9 @@ export class Graph {
     this.refs = refs;
     this.selected = selected;
     const tips = [...new Set(refs.map((r) => r.sha).filter(Boolean))].sort();
-    const key = JSON.stringify([on, repo, tips]);
+    const key = JSON.stringify([on, repo, tips, this.compact]);
     if (key === this.sourceKey) {
-      this.chain = firstParents(this.commits, selected?.sha);
+      this.chain = firstParents(this.shown, selected?.sha);
       if (reveal) this.reveal(cx);
       return;
     }
@@ -80,6 +82,7 @@ export class Graph {
     this.version++;
     if (!keep) {
       this.commits = [];
+      this.shown = [];
       this.rows = [];
       this.visibleStart = 0;
       this.visibleEnd = 0;
@@ -89,7 +92,7 @@ export class Graph {
     this.error = "";
     this.cancelled = false;
     this.pending = reveal || !keep || seeking ? selected?.sha : null;
-    if (!this.more) { this.commits = []; this.rows = []; }
+    if (!this.more) { this.commits = []; this.shown = []; this.rows = []; }
     this.load(cx, count, anchor, keep);
   }
 
@@ -105,16 +108,17 @@ export class Graph {
     cx.spawn(async (cx) => {
       try {
         do {
-          const result = await history(this.repo, this.tips, commits.length, count, this.machine);
+          const result = await history(this.repo, this.tips, commits.length, count, this.machine, this.compact);
           if (version !== this.version) return;
           commits.push(...result.commits);
           this.commits = commits;
           this.refreshing = false;
           this.more = result.more;
-          const graph = layout(this.commits);
+          this.shown = this.compact ? collapse(this.commits, new Set(this.tips)) : this.commits;
+          const graph = layout(this.shown);
           this.rows = graph.rows;
           this.width = graph.width;
-          this.chain = firstParents(this.commits, this.selected?.sha);
+          this.chain = firstParents(this.shown, this.selected?.sha);
           const at = this.rows.findIndex((r) => r.sha === (this.pending || anchor));
           if (at >= 0) {
             if (this.pending) this.scroll.scroll_to_item(at, "center");
@@ -138,12 +142,21 @@ export class Graph {
 
   cancel(cx) {
     // The old rows belong to the old tips: older pages of the new tips cannot follow them.
-    if (this.refreshing) { this.commits = []; this.rows = []; this.refreshing = false; }
+    if (this.refreshing) { this.commits = []; this.shown = []; this.rows = []; this.refreshing = false; }
     this.version++;
     this.loading = false;
     this.pending = null;
     this.cancelled = true;
     cx.notify();
+  }
+
+  // Full history or one line per branch; the choice stays for the next popup.
+  toggleCompact(cx) {
+    this.compact = !this.compact;
+    localStorage.setItem("graph:compact", this.compact ? "1" : "");
+    if (this.repo === undefined) return cx.notify();
+    this.sourceKey = null;
+    this.configure(this.repo, this.refs, this.selected, cx, true, this.machine);
   }
 
   reveal(cx) {
@@ -240,7 +253,10 @@ export class Graph {
       const active = edge.source ? edge.first && this.chain.has(edge.source) : this.chain.has(edge.target);
       const x = laneX(edge.from), to = laneX(edge.to);
       const y = HEIGHT * edge.start, end = HEIGHT * edge.end;
+      // Dashed: the link skips commits that the compact graph hides. 3 + 3 fits a row's
+      // 30 px, so the dashes run on across rows.
       const path = PathBuilder.stroke(active ? 2.5 : 1.5).move_to(x, y);
+      if (edge.gap) path.dash_array([3, 3]);
       if (x === to) path.line_to(to, end);
       else path.cubic_bezier_to(to, end, x, (y + end) / 2, to, (y + end) / 2);
       lines.child(window.paint_path(path.build(), palette[edge.color]).absolute().inset_0().when(!active && Boolean(this.selected), (el) => el.opacity(0.45)));
