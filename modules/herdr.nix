@@ -189,11 +189,8 @@ in
           "alt-shift-tab" = "sidebar-switch.prev";
         };
         terminal = {
-          # Readline word editing and movement.
           "ctrl-backspace" = builtins.fromJSON ''"send:\u0017"'';
           "ctrl-delete" = builtins.fromJSON ''"send:\u001bd"'';
-          "ctrl-left" = builtins.fromJSON ''"send:\u001bb"'';
-          "ctrl-right" = builtins.fromJSON ''"send:\u001bf"'';
           "ctrl-shift-c" = "terminal.copy";
           "ctrl-shift-v" = "terminal.paste";
           "ctrl-shift-f" = "terminal.search";
