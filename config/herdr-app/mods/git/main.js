@@ -206,6 +206,7 @@ export default class Worktrees extends View {
     this.diffDefaults = {};
     this.message = "";
     this.ok = false;
+    this.progress = null; // a background task's "Removing x…": a key press does not clear it
     this.cfg = { naming_command: [], agents: {}, opencodeProviders: [] };
     this.names = { local: new Set(), remote: new Set(), names: [] };
     this.repo = undefined; // undefined: looking; null: not a repo
@@ -1243,11 +1244,12 @@ export default class Worktrees extends View {
         const task = await (adopt ? startAdoption(r, repo, main?.path ?? repo.root, after, this.workspace) : startRemoval(r, repo, this.removeBranch, after, this.workspace));
         this.running = false;
         this.back(cx);
-        this.setMessage(`${doing} ${rowName(r)}…`, true);
+        const progress = this.progress = `${doing} ${rowName(r)}…`;
         cx.notify();
         let lines = [];
         const code = await Job.watch(task, (l) => { lines = l; }).catch(() => 1);
-        if (this.repo !== repo) return;
+        if (this.progress === progress) this.progress = null;
+        if (this.repo !== repo) return cx.notify();
         const why = brief(lines.join("\n"));
         this.setMessage(code === 0 ? `${done} ${rowName(r)}.` : `Cannot ${verb} ${rowName(r)} (exit code ${code})${why ? `: ${why}` : "."}`, code === 0);
         await this.reload(cx);
@@ -1459,15 +1461,16 @@ export default class Worktrees extends View {
   // The status on the left; on the right, the key that lists every key.
   footer(t, ui) {
     // The fetch on open shows only on the Fetch button: the list is already usable.
-    const loading = this.fetching === "manual" ? "Fetching remotes…" : "";
+    // Work in progress: muted with a spinner. Done: muted. Failed: red with an x.
+    const loading = this.progress || (this.fetching === "manual" ? "Fetching remotes…" : "");
     const error = this.message && !this.ok;
     const text = this.busy || (error ? this.message : loading || this.message);
     const spinning = Boolean(this.busy || (!error && loading));
-    const color = spinning ? t.muted : this.ok ? t.ansi2 : t.blocked;
+    const failed = Boolean(text) && !spinning && error;
     return h_flex().flex_none().h(36).px(20).gap(8).items_center().border_t(1).border_color(t.border).bg(alpha(t.background, 0.35))
-      .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(12.5).text_color(color)
+      .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(12.5).text_color(failed ? t.blocked : t.muted)
         .when(spinning, (el) => el.child(svg(ICON("spinner")).size(14).spin(900)))
-        .when(Boolean(text) && !spinning, (el) => el.child(svg(ICON(this.ok ? "circle-check" : "x")).size(14)))
+        .when(failed, (el) => el.child(svg(ICON("x")).size(14)))
         .child(div().truncate().when(Boolean(text), (el) => el.tooltip(text)).child(text || "")))
       .child(h_flex().id("wt-help").flex_none().gap(6).items_center().px(6).py(3).rounded(5).cursor_pointer()
         .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))

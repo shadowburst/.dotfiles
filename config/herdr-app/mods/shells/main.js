@@ -366,7 +366,8 @@ export default class Shells extends View {
 
   footer(t) {
     const ui = this.ui(t), s = selected(), m = message();
-    const color = !m ? t.dim : m.ok ? t.ansi2 : t.blocked;
+    // Done: muted. Failed: red with an x.
+    const color = m && !m.ok ? t.blocked : t.muted;
     const actions = [];
     if (s?.live && !s.session) actions.push(ui.button("stop", "Stop", "x", (cx) => this.stop(cx), "danger"), ui.button("keep", "Keep as tab", "t", () => this.keep()));
     if (s && !s.live) actions.push(ui.button("dismiss", "Dismiss", "d", (cx) => this.dismiss(cx)));
@@ -374,7 +375,7 @@ export default class Shells extends View {
     actions.push(ui.button("close", "Close", "Esc", () => closeShells()));
     return h_flex().size_full().px(20).gap(8).items_center().border_t(1).border_color(t.border).bg(alpha(t.background, 0.35))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(12.5).text_color(color)
-        .when(Boolean(m), (el) => el.child(svg(ICON(m.ok ? "circle-check" : "x")).size(14)))
+        .when(Boolean(m) && !m.ok, (el) => el.child(svg(ICON("x")).size(14)))
         .child(div().truncate().child(m?.text ?? "")))
       .children(actions);
   }
