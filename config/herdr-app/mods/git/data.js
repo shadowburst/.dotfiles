@@ -376,17 +376,27 @@ export function parseFiles(out) {
   return files;
 }
 
-// What the Diff or Changes tab lists: { base, cwd, files, err }. Diff: the branch's own
-// commits since its base. Changes: every change in the worktree, untracked files too.
-export async function loadPreview(repo, def, row, mode, on) {
+// A base choice is a name from loadBranches: a bare local branch, or a full remote ref.
+export const choiceRef = (value) => value.startsWith("refs/") ? value : `refs/heads/${value}`;
+export const choiceOf = (ref) => ref.startsWith("refs/heads/") ? ref.slice(11) : ref;
+
+// What the Diff or Changes tab lists: { base, defaultBase, cwd, files, err }. Diff: the
+// branch's own commits since its base: `pick` (a base choice), else diffBase's.
+// defaultBase is diffBase's as a base choice. Changes: every change in the worktree,
+// untracked files too.
+export async function loadPreview(repo, def, row, mode, on, pick = "") {
   const args = ["--raw", "--numstat", "-z", "--no-abbrev", "-M"];
   let r, cwd, base = "";
   if (PREVIEW_MODES[mode] === "diff") {
     const ref = row.branch ? rowRef(row) : "HEAD";
-    const b = await diffBase(repo, def, row, on);
-    if (!b || ref === b.ref || ref === `refs/heads/${b.name}`) return { base, cwd, files: [] };
+    const auto = await diffBase(repo, def, row, on);
+    const defaultBase = auto ? choiceOf(auto.ref) : "";
+    const b = pick ? { ref: choiceRef(pick), name: pick.replace(/^refs\/remotes\//, "") } : auto;
+    if (!b) return { base, defaultBase, cwd, files: [] };
+    if (ref === b.ref || ref === `refs/heads/${b.name}`) return { base: b.name, defaultBase, cwd, files: [] };
     [cwd, base] = [row.branch ? repo : row.path, b.name];
     r = await git(cwd, ["diff", "--no-color", "--no-ext-diff", ...args, `${b.ref}...${ref}`], on);
+    return { base, defaultBase, cwd, files: r.ok ? parseFiles(r.out) : [], err: r.ok ? "" : r.err };
   } else if (PREVIEW_MODES[mode] === "changes" && row.path) {
     cwd = row.path;
     r = await diffAll(cwd, args, on);

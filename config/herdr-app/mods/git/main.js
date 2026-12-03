@@ -6,6 +6,7 @@
 // branch, with its uncommitted changes.
 // / filters both panes, H and L (or [ and ]) change the preview, also from a focused preview, z shows
 // one graph line per branch (compact), p pulls the selected branch,
+// Diff compares with a base: a dropdown above its files shows it and takes any branch.
 // Diff and Changes list the files, closed: a click, or Enter and Space with j and k in
 // the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua). The
 // Commit view shows the same Changes list beside the message,
@@ -38,11 +39,11 @@ import { startAdoption, startRemoval } from "./remove.js";
 
 const CHOICES = ["workspace", "agent", "model", "effort", "branch", "base"];
 const CHOICE_KEYS = ["up", "down", "enter", "escape", "tab", "shift-tab"];
-const LABELS = { workspace: "Workspace", prompt: "Task", agent: "Harness", model: "Model", effort: "Effort", branch: "Branch", base: "Base" };
+const LABELS = { workspace: "Workspace", prompt: "Task", agent: "Harness", model: "Model", effort: "Effort", branch: "Branch", base: "Base", diffbase: "Compare with" };
 const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const OWN = (name) => `mods/git/${name}.svg`;
-const CHANGES = PREVIEW_MODES.indexOf("changes");
+const CHANGES = PREVIEW_MODES.indexOf("changes"), DIFF = PREVIEW_MODES.indexOf("diff");
 
 // The key list that ? shows. Keys are split on spaces, one chip each; keep it in step with key().
 const HELP = [
@@ -200,6 +201,9 @@ export default class Worktrees extends View {
     this.opened = new Set(); // the open files of the Diff and Changes tabs
     this.fileDiffs = {}; // CodeDiff's rows by blob pair: null while it loads
     this.fileCursor = 0;
+    // The Diff tab's base per row: the one picked in its dropdown, and diffBase's.
+    this.diffBases = {};
+    this.diffDefaults = {};
     this.message = "";
     this.ok = false;
     this.cfg = { naming_command: [], agents: {}, opencodeProviders: [] };
@@ -215,7 +219,7 @@ export default class Worktrees extends View {
     this.previewHandle = cx.focus_handle();
     this.graph = new Graph(cx, (key, cx) => this.selectRef(key, cx));
     this.choiceScroll = VirtualListScrollHandle.new();
-    this.choiceHandles = Object.fromEntries([...CHOICES, "launch"].map((f) => [f, cx.focus_handle()]));
+    this.choiceHandles = Object.fromEntries([...CHOICES, "launch", "diffbase"].map((f) => [f, cx.focus_handle()]));
     this.choiceSearch = InputState.new({ placeholder: "Type to search…" });
     this.choiceSearch.on("change", (_e, cx) => this.filterChoices(cx));
     this.choiceQuery = "";
@@ -626,9 +630,28 @@ export default class Worktrees extends View {
     cx.notify();
   }
 
-  // `exact: false`: the row's key for any commit (see shownPreviews).
+  // `exact: false`: the row's key for any commit (see shownPreviews). Diff's picked base is part of it.
   previewKey(r, mode = this.preview, exact = true) {
-    return JSON.stringify([this.repo.machine, this.repo.root, mode, rowKey(r), ...(exact ? [r.sha] : [])]);
+    return JSON.stringify([this.repo.machine, this.repo.root, mode, rowKey(r), this.diffPick(r, mode), ...(exact ? [r.sha] : [])]);
+  }
+
+  diffPick(r, mode = DIFF) {
+    return mode === DIFF ? this.diffBases[rowKey(r)] ?? "" : "";
+  }
+
+  // Diff compares the selected row with another base; its default base clears the pick.
+  setDiffBase(value, cx) {
+    const r = this.current();
+    this.dropdown = null;
+    this.previewHandle.focus();
+    if (!r) return cx.notify();
+    const key = rowKey(r);
+    if (value === this.diffDefaults[key]) delete this.diffBases[key];
+    else this.diffBases[key] = value;
+    this.fileCursor = 0;
+    this.scrollPreview(-Infinity);
+    this.loadFiles(r, DIFF, false, cx);
+    cx.notify();
   }
 
   loadPreview(cx, refresh = false, reveal = false) {
@@ -644,7 +667,8 @@ export default class Worktrees extends View {
     const repo = this.repo;
     if (!(key in this.previews)) this.previews[key] = null;
     cx.spawn(async (cx) => {
-      const p = this.previews[key] = await loadPreview(repo.root, this.def, r, mode, repo.machine);
+      const p = this.previews[key] = await loadPreview(repo.root, this.def, r, mode, repo.machine, this.diffPick(r, mode));
+      if (mode === DIFF) this.diffDefaults[rowKey(r)] = p.defaultBase;
       this.shownPreviews[this.previewKey(r, mode, false)] = p;
       for (const f of p.files) if (this.opened.has(this.openKey(r, mode, f))) this.loadFile(p, f, cx);
       cx.notify();
@@ -835,7 +859,7 @@ export default class Worktrees extends View {
 
   // Model option keys include the provider; saved selections keep the native IDs.
   options(field, kind = this.agent, sel = this.selections?.[kind] ?? {}) {
-    if (field === "base" || field === "branch") return (field === "branch" ? [...this.names.local] : this.names.names)
+    if (field === "base" || field === "branch" || field === "diffbase") return (field === "branch" ? [...this.names.local] : this.names.names)
       .map((name) => ({ value: name, label: name.replace(/^refs\/remotes\//, "") }));
     if (field === "workspace") {
       const marks = shared("spaces-pr.marks") ?? {};
@@ -860,6 +884,10 @@ export default class Worktrees extends View {
   choiceValue(field) {
     if (field === "base") return this.base.value().trim();
     if (field === "branch") return this.branch.value().trim();
+    if (field === "diffbase") {
+      const r = this.current();
+      return r ? this.diffBases[rowKey(r)] ?? this.diffDefaults[rowKey(r)] ?? "" : "";
+    }
     if (field === "workspace") return this.workspace;
     if (field === "agent") return this.agent;
     const sel = this.selections[this.agent];
@@ -980,6 +1008,8 @@ export default class Worktrees extends View {
         this.rows = [];
         this.previews = {};
         this.shownPreviews = {};
+        this.diffBases = {};
+        this.diffDefaults = {};
         this.filter.set_value("");
         this.setRows(list.def, attach(list.rows, machine));
         this.base.set_value(names.names.includes(repo.base) ? repo.base : names.names[0] ?? "");
@@ -1004,6 +1034,7 @@ export default class Worktrees extends View {
     const option = this.options(field).find((o) => o.value === value);
     if (!option) return;
     if (field === "workspace") return this.selectWorkspace(value, cx);
+    if (field === "diffbase") return this.setDiffBase(value, cx);
     if (field === "agent") this.agent = value;
     else if (field === "base") this.base.set_value(value);
     else if (field === "branch") {
@@ -1024,7 +1055,7 @@ export default class Worktrees extends View {
   }
 
   showChoice(field, open, cx) {
-    this.field = this.fields().indexOf(field);
+    if (field !== "diffbase") this.field = this.fields().indexOf(field);
     if (field === "branch") {
       this.dropdown = open ? field : null;
       this.choiceAt = -1;
@@ -1038,7 +1069,7 @@ export default class Worktrees extends View {
     const value = this.choiceValue(field);
     this.choiceAt = Math.max(0, this.options(field).findIndex((o) => o.value === value));
     if (this.dropdown) this.scrollChoice(field);
-    (this.dropdown ? this.choiceSearch : this.choiceHandles[field]).focus();
+    (this.dropdown ? this.choiceSearch : field === "diffbase" ? this.previewHandle : this.choiceHandles[field]).focus();
     cx.notify();
   }
 
@@ -1047,7 +1078,10 @@ export default class Worktrees extends View {
     if (!field) return;
     const opts = this.choiceOptions(field);
     if (key === "escape") this.showChoice(field, false, cx);
-    else if (key === "tab" || key === "shift-tab") this.tab(key === "tab" ? 1 : -1, cx);
+    else if (key === "tab" || key === "shift-tab") {
+      if (field === "diffbase") return this.showChoice(field, false, cx);
+      this.tab(key === "tab" ? 1 : -1, cx);
+    }
     else if (key === "enter" || key === "space") this.pickChoice(field, opts[this.choiceAt]?.value, cx);
     else {
       this.choiceAt = key === "home" ? 0 : key === "end" || (key === "up" && this.choiceAt < 0) ? opts.length - 1
@@ -1514,6 +1548,9 @@ export default class Worktrees extends View {
         .child(div().flex_1())
         .child(div().text_size(10.5).text_color(t.dim)
           .child(this.fetching ? "Fetching…" : this.fetched ? `Fetched ${new Date(this.fetched).toLocaleString()}` : "Fetch time unknown")))
+      .when(this.preview === DIFF && Boolean(r), (el) => el.child(h_flex().flex_none().h(44).px(10).gap(10).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_none().text_size(12).text_color(t.muted).child(LABELS.diffbase))
+        .child(div().flex_1().min_w(0).max_w(320).child(this.choiceView("diffbase", this.dropdown === "diffbase", t)))))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6).child(code));
     return h_resizable("wt-list-preview").size_full()
       .child(resizable_panel().size(390).size_range(250).child(left))
@@ -1545,7 +1582,7 @@ export default class Worktrees extends View {
     if (it.kind === "summary") {
       const n = p.files.length;
       return h_flex().h(30).px(12).gap(8).items_center().text_color(t.muted)
-        .child(div().flex_1().truncate().child(`${n} ${n === 1 ? "file" : "files"} changed${p.base ? ` since ${p.base}` : ""}`))
+        .child(div().flex_1().truncate().child(`${n} ${n === 1 ? "file" : "files"} changed`))
         .child(counts(it.add, it.del));
     }
     if (it.kind === "file") {
@@ -1613,7 +1650,12 @@ export default class Worktrees extends View {
     const value = this.choiceValue(f);
     const i = opts.findIndex((o) => o.value === value);
     const loading = this.agent === "opencode" && ["model", "effort"].includes(f) && !this.opencode;
-    const label = opts[i]?.label ?? (loading ? (this.opencodeError ? "Unavailable" : "Loading…") : "Default");
+    const label = opts[i]?.label ?? (f === "diffbase" ? value.replace(/^refs\/remotes\//, "") || "Loading…"
+      : loading ? (this.opencodeError ? "Unavailable" : "Loading…") : "Default");
+    // Diff's own base (diffBase), tagged in its dropdown.
+    const current = f === "diffbase" ? this.current() : null;
+    const auto = current ? this.diffDefaults[rowKey(current)] : undefined;
+    const tag = (o) => div().flex_none().text_size(11).text_color(t.muted).child(o === auto ? "default" : "");
     const rows = this.dropdown === f ? this.choiceRows(f) : [];
     const sizes = rows.map((o) => o.heading ? 24 : 32);
     const height = Math.max(32, Math.min(sizes.reduce((sum, h) => sum + h, 0), 256));
@@ -1640,6 +1682,7 @@ export default class Worktrees extends View {
       .when(f === "workspace", (el) => el.child(workspaceIcon(opts[i])))
       .when(editable || this.dropdown === f, (el) => el.child(Input.new(editable ? this.branch : this.choiceSearch).flex_1().min_w(0).h(28).accessibility_label(LABELS[f]).text_color(t.foreground)))
       .when(!editable && this.dropdown !== f, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(label)))
+      .when(Boolean(current) && this.dropdown !== f && value === auto, (el) => el.child(tag(value)))
       .when(editable && i >= 0, (el) => el.child(div().text_size(11).text_color(t.ansi3).child("exists")))
       .when(this.dropdown !== f && Boolean(opts[i]?.group), (el) => el.child(div().max_w(100).truncate().text_size(11).text_color(t.muted).child(opts[i].group)))
       .child(svg(ICON("chevron-down")).size(14).flex_none().text_color(t.muted));
@@ -1658,6 +1701,7 @@ export default class Worktrees extends View {
           .when(f === "agent", (el) => el.child(harnessIcon(o.value)))
           .when(f === "workspace", (el) => el.child(workspaceIcon(o)))
           .child(div().flex_1().truncate().child(o.label))
+          .when(Boolean(current) && o.value === auto, (el) => el.child(tag(o.value)))
           .when(o.value === value, (el) => el.child(svg(ICON("check")).size(14).text_color(t.accent)));
       })).on_item_click((value, cx) => { this.pickChoice(f, value, cx); cx.notify(); })
         .track_scroll(this.choiceScroll).w_full().h(height)));

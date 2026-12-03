@@ -1112,6 +1112,13 @@ try {
   assert.deepEqual(plain(childDiff.files.map((f) => [f.status, f.path, f.add, f.del])), [["A", "child-work.txt", 1, 0]], "The diff holds only the branch's own commits");
   assert.equal(childDiff.files[0].left, "", "An added file has no left blob");
   assert.equal((await d.loadPreview(fixtureRoot, "main", row("main"), 1)).files.length, 0, "The default branch has no diff with itself");
+  assert.equal(childDiff.defaultBase, "base", "Diff reports its own base as a choice");
+  const picked = await d.loadPreview(fixtureRoot, "main", row("child"), 1, null, "main");
+  assert.deepEqual(plain([picked.base, picked.defaultBase, picked.files.map((f) => f.path).sort()]), ["main", "base", ["base-work.txt", "child-work.txt"]], "A picked base replaces the recorded one");
+  const remotePick = await d.loadPreview(fixtureRoot, "main", row("child"), 1, null, "refs/remotes/origin/far");
+  assert.deepEqual(plain([remotePick.base, remotePick.files.map((f) => f.path)]), ["origin/far", ["child-work.txt"]], "A remote ref can be the base");
+  const self = await d.loadPreview(fixtureRoot, "main", row("child"), 1, null, "child");
+  assert.deepEqual(plain([self.base, self.files]), ["child", []], "A branch picked as its own base has no diff");
 
   // A branch without a worktree fast-forwards from its upstream; one without upstream is refused.
   fg("branch", "lag", old);
@@ -1251,9 +1258,31 @@ try {
     deferred = false;
     preview.on_item_click[0]("file:0", cx);
     assert.deepEqual(plain(kinds()), ["summary", "file", "file", "note"], "A click on a header closes the file");
+
+    // Diff's dropdown shows the default base; a pick loads another list; the default clears the pick.
+    popup.preview = 1;
+    popup.names = { local: new Set(["main", "child"]), remote: new Set(), names: ["child", "main", "refs/remotes/origin/far"] };
+    popup.diffDefaults[d.rowKey(r)] = "main";
+    const loaded = [];
+    popup.loadFiles = (row, mode) => loaded.push(popup.previewKey(row, mode));
+    const defaultKey = popup.previewKey(r, 1);
+    assert.equal(popup.choiceValue("diffbase"), "main", "The dropdown starts on the default base");
+    text.length = 0;
+    popup.listView(t, popup.ui(t));
+    assert(text.includes("Compare with") && text.includes("main"), "The Diff tab shows the base dropdown");
+    popup.showChoice("diffbase", true, cx);
+    assert.equal(popup.dropdown, "diffbase");
+    assert.deepEqual(plain(popup.choiceOptions("diffbase").map((o) => o.label)), ["child", "main", "origin/far"], "Every branch is a choice");
+    popup.pickChoice("diffbase", "refs/remotes/origin/far", cx);
+    assert.equal(popup.dropdown, null);
+    assert.equal(popup.choiceValue("diffbase"), "refs/remotes/origin/far");
+    assert.notEqual(loaded.at(-1), defaultKey, "A picked base has its own list");
+    popup.pickChoice("diffbase", "main", cx);
+    assert.equal(popup.diffBases[d.rowKey(r)], undefined, "The default base clears the pick");
+    assert.equal(loaded.at(-1), defaultKey);
   }
 
-  console.log("Pull and diff base: recorded, remote and default bases, collapsible CodeDiff files, fast-forward and worktree pulls, refusals, and H/L/p keys passed.");
+  console.log("Pull and diff base: recorded, remote, default and picked bases, the base dropdown, collapsible CodeDiff files, fast-forward and worktree pulls, refusals, and H/L/p keys passed.");
 } finally {
   await rm(fixtureRoot, { recursive: true, force: true });
   await rm(`${fixtureRoot}.remote.git`, { recursive: true, force: true });
