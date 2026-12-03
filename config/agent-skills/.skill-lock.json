@@ -60,14 +60,14 @@
       "updatedAt": "2026-12-02T09:37:00.357Z"
     },
     "deliver-pr": {
-      "commit": "ade4428d922c091031999ba5f014928567cccae3",
+      "commit": "e0acb85a2521638e950784a86b54b55abee630e4",
       "installedAt": "2026-11-03T10:35:25.647Z",
-      "skillFolderHash": "6e48efe52e65433bbcc40d83a39bc01f86e0f14c",
+      "skillFolderHash": "5a039db1e4afd5a956f6b3dcd3fcb0ed89b3e1b5",
       "skillPath": "skills/deliver-pr/SKILL.md",
       "source": "Lynx-Business/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/Lynx-Business/skills.git",
-      "updatedAt": "2026-12-02T10:03:13.862Z"
+      "updatedAt": "2026-12-03T15:55:18.597Z"
     },
     "diagnosing-bugs": {
       "installedAt": "2026-06-22T07:49:25.303Z",
