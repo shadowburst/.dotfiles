@@ -31,6 +31,7 @@ _: {
             }
           ];
           plugins = [ "${pkgs.ponytail.src}" ];
+          experimental.todo = true;
         };
         cli = {
           animations = true;
