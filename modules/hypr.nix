@@ -11,7 +11,6 @@ _: {
       home.sessionPath = [ "$HOME/.local/bin" ];
 
       home.packages = with pkgs; [
-        nautilus
         gnome-calculator
         hyprpicker
         hyprshot
