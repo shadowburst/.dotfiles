@@ -38,6 +38,10 @@
 
       home.sessionPath = [ "$HOME/.local/share/lerd/bin" ];
 
+      # Node and Bun (OpenCode) ignore the system store, so the host's lerd CA in
+      # `security.pki.certificateFiles` does not reach them without this.
+      home.sessionVariables.NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+
       # Lerd writes its Vite units without the NixOS system path, so `node_modules/.bin`
       # shims fail on `dirname`. This prefix drop-in covers every `lerd-vite-*` unit,
       # including the per-worktree ones `lerd worktree add` creates.

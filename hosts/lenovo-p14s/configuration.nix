@@ -35,5 +35,9 @@
       };
 
       networking.hostName = "lenovo-p14s";
+
+      # Public mkcert root CA that `lerd install` made on this machine (never the key).
+      # Each machine has its own CA, so this file is per host.
+      security.pki.certificateFiles = [ ./lerd-rootCA.pem ];
     };
 }
