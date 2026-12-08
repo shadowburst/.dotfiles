@@ -12,6 +12,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
 import { PullRequests } from "./pr.js";
+import { placeOf, projectMark, spaceMark } from "./project.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -25,27 +26,11 @@ function find(node, id) {
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
-// Where a space is now: its first terminal's live folder, else where it was made.
-// `ps`: panes(), read once by the caller (each read copies every pane).
-function place(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
-}
-const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
+const where = (s, ps) => JSON.stringify([s.machine ?? null, placeOf(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-
-// What a stored color name looks like on an avatar (the same in every mod
-// that draws space avatars): one strong color per hue, light and dark alike.
-const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
-
-export function spaceMark(space, tree, t) {
-  if (tree) return { icon: "mods/workspace-chrome/branch.svg" };
-  const color = shared("space.colors")?.[space.id] ?? "ansi6";
-  return { color: color.startsWith("#") ? color : (MARK[color] ?? t[color]), text: [...space.name][0]?.toUpperCase() ?? "?" };
-}
 
 // A space speaks up only when something in it needs you.
 export function glyph(status) {
@@ -580,7 +565,6 @@ export default class Spaces extends View {
   // agent's task. A repo with worktrees gets the fold toggle under its avatar
   // (`o.toggle`) and, while some show, the rail down to them (`o.rail`).
   row({ w, i, g, key }, t, state, o = {}) {
-    const mark = spaceMark(w, null, t);
     const task = state.agent?.title?.trim() || state.agent?.program?.name || "Untitled agent";
     const program = state.agent?.program;
     const pic = program?.icon && (program.tint ? svg(program.icon).text_color(t.muted) : image(program.icon)).size(12).flex_none();
@@ -604,7 +588,7 @@ export default class Spaces extends View {
           .h(20)
           .gap(9)
           .items_center()
-          .child(h_flex().size(18).flex_none().rounded(5).bg(mark.color).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(mark.text))
+          .child(projectMark(w, 18, t, JSON.parse(key)[1], false))
           .child(div().flex_1().min_w(0).truncate().font_medium().tooltip(w.name).text_color(t.foreground).child(w.name))
           .child(h_flex().max_w(170).min_w(0).gap(4).items_center().text_size(11).text_color(state.status ? tone(t, state.status) : t.dim)
             .when(state.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().spin(900)))

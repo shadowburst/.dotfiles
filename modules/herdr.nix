@@ -44,6 +44,8 @@ in
       xdg.configFile."herdr-app".source =
         config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.dotfiles/${appDir}";
 
+      home.file.${appFile "bin/magick"}.source = lib.getExe pkgs.imagemagick;
+
       # Read-only: the settings screen and the zoom keys cannot save changes.
       home.file.${appFile "settings.json"}.source = json.generate "herdr-app-settings.json" {
         core = lib.getExe' pkgs.herdr-core "hc";

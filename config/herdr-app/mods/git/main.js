@@ -27,7 +27,8 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, Button, Combobox, Input, InputState, Popup, Scrollbar, Textarea, TextareaState, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { closeOverlay, focused, panes, props, run, settings, shared, spaces, theme } from "herdr";
+import { closeOverlay, focused, panes, props, run, settings, spaces, theme } from "herdr";
+import { placeOf, projectMark } from "./project.js";
 import {
   AGENT_KINDS, PREVIEW_MODES, attach, detectRepo, loadBranches,
   commit, fetchRemotes, generateCommit, lastFetch, loadConfig, loadFileDiff, loadOpencodeModels, loadPreview, loadRows, mergeBase, prColor, pull, push, rowKey, rowName, rowRef, uniqueName,
@@ -863,8 +864,7 @@ export default class Worktrees extends View {
     if (field === "base" || field === "branch" || field === "diffbase") return (field === "branch" ? [...this.names.local] : this.names.names)
       .map((name) => ({ value: name, label: name.replace(/^refs\/remotes\//, "") }));
     if (field === "workspace") {
-      const marks = shared("spaces-pr.marks") ?? {};
-      return spaces().map((s) => ({ value: s.id, label: s.machine ? `${s.name} · ${s.machine}` : s.name, mark: marks[s.id] }));
+      return spaces().map((s) => ({ value: s.id, label: s.machine ? `${s.name} · ${s.machine}` : s.name, space: s }));
     }
     if (field === "agent") return AGENT_KINDS.map((k) => ({ value: k, label: AGENT_NAMES[k] ?? k }));
     if (kind === "opencode") {
@@ -1663,13 +1663,8 @@ export default class Worktrees extends View {
     const sizes = rows.map((o) => o.heading ? 24 : 32);
     const height = Math.max(32, Math.min(sizes.reduce((sum, h) => sum + h, 0), 256));
     const harnessIcon = (kind) => (kind === "opencode" ? svg(`icons/${kind}.svg`) : image(`icons/${kind}.svg`)).size(15).flex_none();
-    const workspaceIcon = (option) => {
-      const mark = option?.mark;
-      return mark?.color
-        ? h_flex().size(18).flex_none().rounded(5).bg(mark.color).items_center().justify_center()
-          .text_size(10.5).font_bold().text_color("#ffffff").child(mark.text)
-        : svg(mark?.icon ?? ICON("folder")).size(14).flex_none().text_color(t.dim);
-    };
+    const ps = f === "workspace" ? panes() : [];
+    const workspaceIcon = (option) => projectMark(option?.space, 18, t, placeOf(option?.space, ps));
     const trigger = h_flex().id(`wt-${f}-value`).w_full().h(32).px(8).gap(6).items_center().rounded(7).border(1)
       .when(editable, (el) => el.key_context("WtBranch"))
       .when(!editable && this.dropdown === f, (el) => el.key_context("WtChoice"))

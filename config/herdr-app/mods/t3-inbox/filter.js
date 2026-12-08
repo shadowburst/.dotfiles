@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Input } from "gpui-base";
 import { spaces, machines, shared, run, props, openOverlay } from "herdr";
-import { projectMark } from "./project.js";
+import { placeOf, projectMark } from "./project.js";
 import { glow, tip } from "./tip.js";
 import { stop, pressed, justClosed } from "./focus.js";
 import { step, scrollList } from "./list.js";
@@ -32,8 +32,7 @@ export function pickInboxSpace(view, s, shift, cx) {
 export function inboxTop(view, t, model) {
   const { sp, ps, scope } = model;
   const lit = (id, color) => view.hot === id ? t.foreground : color;
-  // A space's mark, as t3-spaces draws it.
-  const avatar = (id, name, size) => projectMark(sp.find((s) => s.id === id) ?? { name: name ?? "" }, size, t, ps);
+  const avatar = (s, size) => projectMark(s, size, t, placeOf(s, ps));
   // T3's top row: search on the left, then the space filter, new space and new tab.
   const asks = props()?.newMenu && machines().length > 1;
   const tool = (id, label, icon, fn, more) => tip(view, t, id, label, stop(view, t, id, button(t, id, { icon: `mods/t3-inbox/icons/${icon}.svg`, label, size: "sm", hot: view.hot === id })
@@ -51,7 +50,7 @@ export function inboxTop(view, t, model) {
       // A space's row: the space's menu, as in Spaces; the list closes under it.
       .when(Boolean(s.id && props()?.menu), (el) => el.on_mouse_down("right", (_e, cx) => { view.scopeOpen = false; openMenu(view, "space", { id: s.id }, cx, props().menu); cx.notify(); }))
       .child(div().relative().flex_none()
-        .child(s.id ? avatar(s.id, s.name, 16) : svg("mods/t3-inbox/icons/folder.svg").size(16).text_color(t.muted))
+        .child(s.id ? avatar(s, 16) : svg("mods/t3-inbox/icons/folder.svg").size(16).text_color(t.muted))
         // T3's ring is outside its 12px badge; a border here is inside, so 16 and 2 further out.
         .when(on, (el) => el.child(h_flex().absolute().right(-6).bottom(-6).size(16).rounded_full().bg(t.accent)
           .border(2).border_color(t.popover).items_center().justify_center()
@@ -74,9 +73,9 @@ export function inboxTop(view, t, model) {
       icon: scoped.length ? undefined : "mods/t3-inbox/icons/list-filter.svg" }).on_hover(glow(view, "inbox-scope"))
       .when(scoped.length > 0, el => el.child(scoped.length > 1
         // T3's second mark overlaps by 4 with a 2px ring of the sidebar's color.
-        ? h_flex().children(scoped.slice(0, 2).map((s, i) => i === 0 ? avatar(s.id, s.name, 14)
-          : h_flex().flex_none().ml(-6).rounded(6).border(2).border_color(t.chrome).child(avatar(s.id, s.name, 14))))
-        : avatar(scoped[0].id, scoped[0].name, 16))), radiusOf("sm")))
+        ? h_flex().children(scoped.slice(0, 2).map((s, i) => i === 0 ? avatar(s, 14)
+          : h_flex().flex_none().ml(-6).rounded(6).border(2).border_color(t.chrome).child(avatar(s, 14))))
+        : avatar(scoped[0], 16))), radiusOf("sm")))
     .content(v_flex().id("inbox-scope-panel").w(288).mt(4).p(4).rounded(8)
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
       .key_context("InboxScope")

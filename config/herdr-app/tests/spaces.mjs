@@ -1,5 +1,6 @@
 // Run: node --experimental-vm-modules config/herdr-app/tests/spaces.mjs
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
@@ -29,6 +30,8 @@ const module = values => new vm.SyntheticModule(Object.keys(values), function ()
 let sp = [], allAgents = [], calls = [];
 const overlays = [];
 const shared = {};
+const conversion = [];
+const favicon = Buffer.from("test favicon");
 const t = { foreground: "#eeeeee", muted: "#aaaaaa", dim: "#777777", selected: "#333333", hover: "#222222", accent: "#abcdef", blocked: "#ffaaaa", done: "#aaffaa", working: "#aaaaff", idle: "#aaaaaa", unknown: "#777777" };
 const kit = module({ View: class {}, div: () => element("div"), svg: path => element(path), image: path => element(path) });
 const base = module({ v_flex: () => element("column"), h_flex: () => element("row") });
@@ -37,11 +40,25 @@ const herdr = module({
   shared: key => shared[key], setShared: (key, value) => { shared[key] = value; },
   run: (command, args) => calls.push({ command, args }),
   layout: () => ({ id: "sidebar", size: { px: 340 } }),
-  openOverlay: spec => overlays.push(spec), closeOverlay() {}, props() {}, exec() {}, hc() {}, watchFolder() {}, window() {},
+  openOverlay: spec => overlays.push(spec), closeOverlay() {}, props() {}, hc() {}, watchFolder() {}, window() {},
+  appHome: () => "/herdr", readTextFile() {}, async exec(command, args, { cwd } = {}) {
+    if (command === "git") return { code: 1, stdout: "" };
+    if (!cwd) { conversion.push(args.slice(3)); return { code: 0 }; }
+    return { code: 0, stdout: cwd !== "/repo" ? "" : args[1].includes("base64") ? favicon.toString("base64") : "public/favicon.ico" };
+  },
 });
 const pr = module({ PullRequests: class {} });
+const source = await readFile(new URL("../mods/spaces-pr/project.js", import.meta.url), "utf8");
+for (const mod of ["git", "t3-inbox"]) {
+  assert.equal(await readFile(new URL(`../mods/${mod}/project.js`, import.meta.url), "utf8"), source, `Keep ${mod}'s isolated copy in sync`);
+}
+const project = new vm.SourceTextModule(source, { context });
+await project.link(name => ({
+  "gpui-kit": kit, "gpui-base": base, herdr, buffer: module({ Buffer }), crypto: module({ createHash }),
+  "fs/promises": module({ exists: () => false, mkdir() {}, writeFile() {} }),
+})[name]);
 const main = new vm.SourceTextModule(await readFile(new URL("../mods/spaces-pr/main.js", import.meta.url), "utf8"), { context });
-await main.link(name => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./pr.js": pr })[name]);
+await main.link(name => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./pr.js": pr, "./project.js": project })[name]);
 await main.evaluate();
 const { activity, default: Spaces } = main.namespace;
 const agent = (status, title = status, space = "root") => ({ status, title, space, program: { name: "OpenCode", icon: "icons/opencode.svg", tint: true } });
@@ -77,6 +94,15 @@ for (const branch of ["main", "master", child.name, "(detached)", null]) {
 sp = [root, child];
 allAgents = list;
 let rendered = view.row(row(root, git), t, mixed);
+assert(nodes(rendered).some(n => n.attrs.bg === "#22a99a" && text(n) === "P"), "Keep the Spaces mark while the favicon loads");
+await new Promise(setImmediate);
+const hash = createHash("sha256").update(favicon).digest("hex").slice(0, 16);
+const thumbnail = `cache/project-icons/${hash}.png`;
+assert.deepEqual(Array.from(conversion[0]), ["/herdr/bin/magick", `ICO:/herdr/cache/project-icons/${hash}.ico.source[-1]`, `/herdr/${thumbnail}`]);
+assert(nodes(view.row(row(root, git), t, mixed)).some(n => n.kind === thumbnail), "Prefer the filtered favicon when it is available");
+assert.equal(project.namespace.projectMark(root, 16, t, root.folder).kind, thumbnail, "Other mods use the same favicon");
+shared["spaces-pr.marks"] = { child: { icon: "mods/workspace-chrome/branch.svg" } };
+assert.equal(project.namespace.projectMark(child, 16, t, child.folder).kind, "mods/workspace-chrome/branch.svg", "Keep the Spaces branch mark for a worktree without a favicon");
 assert(text(rendered).includes("Approve database change"));
 assert(text(rendered).includes(mixed.label));
 assert(text(rendered).includes("main"));

@@ -1,5 +1,6 @@
 // Run: node --experimental-vm-modules config/herdr-app/tests/git.mjs
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
@@ -43,7 +44,8 @@ const element = (record = {}) => new Proxy({}, { get: (_target, method) => (...a
   return element(record);
 } });
 context.window = { paint_path: element };
-const kit = module({ View: class {}, div: element, image: element, svg(path) { icons.push(path); return element(); }, PathBuilder: { stroke: element } });
+const artwork = path => { icons.push(path); return element(); };
+const kit = module({ View: class {}, div: element, image: artwork, svg: artwork, PathBuilder: { stroke: element } });
 const state = (opts = {}) => {
   const handlers = {};
   return { on(event, fn) { (handlers[event] ??= []).push(fn); }, emit(event, cx, data = {}) { for (const fn of handlers[event] ?? []) fn(data, cx); },
@@ -147,8 +149,13 @@ const creation = new vm.SourceTextModule(await readFile(new URL("../mods/git/cre
 await creation.link((name) => ({ herdr, "./data.js": data })[name]);
 const removal = new vm.SourceTextModule(await readFile(new URL("../mods/git/remove.js", import.meta.url), "utf8"), { context });
 await removal.link((name) => ({ herdr, "./data.js": data, "./job.js": job })[name]);
+const project = new vm.SourceTextModule(await readFile(new URL("../mods/git/project.js", import.meta.url), "utf8"), { context });
+await project.link((name) => ({
+  "gpui-kit": kit, "gpui-base": base, herdr, buffer: module({ Buffer }), crypto: module({ createHash }),
+  "fs/promises": module({ exists: () => false, mkdir() {}, writeFile() {} }),
+})[name]);
 const main = new vm.SourceTextModule(await readFile(new URL("../mods/git/main.js", import.meta.url), "utf8"), { context });
-await main.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal })[name]);
+await main.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project })[name]);
 await main.evaluate();
 
 async function launch(prompt = "", remote = "", machine = null) {
@@ -377,8 +384,20 @@ assert(testShared["tasks.records"]["server/t99"], "A remote removal task has a m
 console.log("Machines: workspace switching, setup, task file, agent launch, terminal cleanup and busy detection passed.");
 
 
-testShared["spaces-pr.marks"] = { other: { text: "O" } };
-assert.equal(workspaceView.options("workspace")[1].mark, testShared["spaces-pr.marks"].other, "Use the exact mark from the Spaces view");
+const workspace = workspaceView.workspace;
+workspaceView.workspace = "other";
+testShared["spaces-pr.marks"] = { other: { icon: "mods/workspace-chrome/branch.svg" } };
+icons.length = 0;
+workspaceView.choiceView("workspace", false, {});
+assert(icons.includes("mods/workspace-chrome/branch.svg"), "Use the Spaces worktree mark without a favicon");
+const workspaceFavicon = "cache/project-icons/test.png";
+testShared["spaces-pr.project-icons"] = { '[null,"/other"]': workspaceFavicon };
+icons.length = 0;
+workspaceView.choiceView("workspace", false, {});
+assert(icons.includes(workspaceFavicon), "Use the favicon for the live workspace folder");
+delete testShared["spaces-pr.project-icons"];
+delete testShared["spaces-pr.marks"];
+workspaceView.workspace = workspace;
 
 function search(view, field, query) {
   view.showChoice(field, true, cx);

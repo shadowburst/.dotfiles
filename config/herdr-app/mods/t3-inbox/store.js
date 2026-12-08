@@ -4,7 +4,7 @@ import { shared, setShared } from "herdr";
 // Every shared key the layout's mods keep data under: `<mod>.<name>` when one mod writes it, `t3.<name>` when several do or it
 // is the layout's own. Code names a key only through here.
 export const KEY = {
-  settings: "t3.settings", pins: "t3.pins", notice: "t3.notice", focus: "t3.focus", spaceIcons: "t3.spaceIcons", agentOrder: "t3.agentOrder", panels: "t3.panels",
+  settings: "t3.settings", pins: "t3.pins", notice: "t3.notice", focus: "t3.focus", agentOrder: "t3.agentOrder", panels: "t3.panels",
   home: "t3-tabs.home", undo: "t3-tabs.undo", unsettled: "t3-tabs.unsettled", compact: "t3-tabs.compact", recent: "t3-tabs.recent",
   inboxRows: "t3-inbox.rows", agentsRows: "t3-agents.rows", actions: "t3-actions.actions", menuChain: "t3-menu.chain",
 };
@@ -28,7 +28,7 @@ export function migratePagePrefs() {
 const RENAMED = [
   ["agents.pins", KEY.pins, true], ["t3-home.space", KEY.home, true], ["t3-actions", KEY.actions, true], ["bar.compact", KEY.compact, true],
   ["t3-inbox.notice", KEY.notice, false], ["t3-inbox.undo", KEY.undo, false], ["t3-inbox.unsettled", KEY.unsettled, false],
-  ["space.icons", KEY.spaceIcons, false], ["t3-agent-order", KEY.agentOrder, false], ["t3-focus", KEY.focus, false],
+  ["t3-agent-order", KEY.agentOrder, false], ["t3-focus", KEY.focus, false],
   ["t3-picker.back", KEY.recent, false],
 ];
 

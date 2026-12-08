@@ -1,59 +1,30 @@
-// A space's mark, as T3 Code's sidebar draws a project (ProjectFavicon): the project's own icon when it has
-// one, else a two-letter monogram tinted with a color its name picks. One rule, with a copy in each mod that
-// draws spaces or opens a tab in one (t3-inbox, t3-agents, t3-pane, t3-picker, t3-spaces, t3-new-menu, t3-tabs, t3-menu).
+// Use the project's favicon first, then the Spaces sidebar's mark.
+// Herdr isolates mod imports. Keep this file identical in spaces-pr, t3-inbox and git.
 import { image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, readTextFile, appHome, settings, shared, setShared, spaces, panes, run } from "herdr";
+import { exec, readTextFile, appHome, shared, setShared, spaces, panes } from "herdr";
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
 import * as fs from "fs/promises";
-import { KEY } from "./store.js";
 
-// T3's project colors in its order, each as Tailwind's 400 (dark themes) and 600 (light).
-const PALETTE = [
-  ["#9ca3af", "#4b5563"], ["#f87171", "#dc2626"], ["#fb923c", "#ea580c"], ["#fbbf24", "#d97706"],
-  ["#facc15", "#ca8a04"], ["#a3e635", "#65a30d"], ["#4ade80", "#16a34a"], ["#34d399", "#059669"],
-  ["#2dd4bf", "#0d9488"], ["#22d3ee", "#0891b2"], ["#38bdf8", "#0284c7"], ["#60a5fa", "#2563eb"],
-  ["#818cf8", "#4f46e5"], ["#a78bfa", "#7c3aed"], ["#c084fc", "#9333ea"], ["#e879f9", "#c026d3"],
-  ["#f472b6", "#db2777"], ["#fb7185", "#e11d48"],
-];
+const ICONS = "spaces-pr.project-icons";
+const BRANCH = "mods/workspace-chrome/branch.svg";
+const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
-// The name's first letter or digit, capitalized: one glyph, where T3 spells two (a CJK pair only fits
-// squeezed). A name without letters or digits (home's "~") spells nothing.
-function monogram(name) {
-  const first = name.normalize("NFKC").match(/[\p{L}\p{N}]/u)?.[0];
-  return first ? [...first.toUpperCase()][0] : "";
+export function spaceMark(space, tree, t) {
+  if (!space) return { icon: "mods/workspace-chrome/folder.svg" };
+  if (tree) return { icon: BRANCH };
+  const color = shared("space.colors")?.[space.id] ?? "ansi6";
+  return { color: color.startsWith("#") ? color : (MARK[color] ?? t[color]), text: [...space.name][0]?.toUpperCase() ?? "?" };
 }
 
-// As T3: the name, folded, hashed into the palette, so a name has one color everywhere.
-export function tint(name, dark) {
-  const seed = name.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
-  let i = 0;
-  for (const g of seed) i = (i * 31 + g.codePointAt(0)) % PALETTE.length;
-  return PALETTE[i][dark ? 0 : 1];
-}
-
-function isDark(t) {
-  const hex = /^#([0-9a-f]{6})/i.exec(t.background ?? "");
-  if (!hex) return true;
-  const n = parseInt(hex[1], 16);
-  return (n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 < 128;
-}
-
-// `ps`: panes(), read once by the caller (each read copies every pane). `follow`: drawn beside a mod that keeps looking
-// (t3-spaces, t3-inbox), so it asks only where no one has answered yet.
-export function projectMark(s, size, t, ps, follow) {
-  const icon = s && projectIcon(s, ps, follow);
-  if (icon) return image(icon).size(size).flex_none().rounded(size / 4);
-  const text = monogram(s?.name ?? "");
-  // Nothing to spell: T3's plain folder.
-  if (!text) return h_flex().size(size).flex_none().items_center().justify_center()
-    .child(svg("mods/workspace-chrome/folder.svg").size(size).text_color(t.dim));
-  const color = tint(s.name, isDark(t));
-  // As T3's ProjectMonogram: the color on a 14% wash of itself, bold monospace at its 8.25 in a 16 tile.
-  return h_flex().size(size).flex_none().rounded(size / 4).bg(color + "24").items_center().justify_center()
-    .font_family(settings().font_family ?? "JetBrains Mono").font_bold().text_size(size * 8.25 / 16).text_color(color)
-    .child(text);
+export function projectMark(s, size, t, folder, tree = shared("spaces-pr.marks")?.[s?.id]?.icon === BRANCH) {
+  const icon = s && folder && projectIcon(s.machine ?? null, folder);
+  if (icon) return image(icon).size(size).flex_none().rounded(size * 5 / 18);
+  const mark = spaceMark(s, tree, t);
+  if (mark.icon) return svg(mark.icon).size(size).flex_none().text_color(t.dim);
+  return h_flex().size(size).flex_none().rounded(size * 5 / 18).bg(mark.color).items_center().justify_center()
+    .text_size(size * 10.5 / 18).font_bold().text_color("#ffffff").child(mark.text);
 }
 
 // T3's well-known places (ProjectFaviconResolver), less the .icns ones an image here can't be.
@@ -82,59 +53,65 @@ function linkedIcon(source) {
 async function lookUp(on, dir) {
   const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, on });
   const root = (top.code === 0 && top.stdout.trim()) || dir;
-  const first = async (paths) => (await exec("sh", ["-c", 'for f; do [ -f "$f" ] && { printf %s "$f"; exit; }; done', "sh", ...paths], { cwd: root, on })).stdout || null;
+  const first = async (paths) => (await exec("sh", ["-c", 'for f; do [ -f "$f" ] && [ -s "$f" ] && { printf %s "$f"; exit; }; done', "sh", ...paths], { cwd: root, on })).stdout || null;
   let hit = await first(PLACES);
   for (const page of PAGES) {
     if (hit) break;
     const href = linkedIcon((await readTextFile(`${root}/${page}`, { on })) ?? "")?.replace(/^\//, "");
     // Inside the folder only, as T3 keeps it.
-    if (href && !href.split("/").includes("..")) hit = await first([`public/${href}`, href]);
+    if (href && !/[:\\]/.test(href) && !href.startsWith("/") && !href.split("/").includes("..")
+        && /\.(svg|ico|png|webp|gif|jpe?g)$/i.test(href)) hit = await first([`public/${href}`, href]);
   }
   if (!hit) return null;
-  const r = await exec("sh", ["-c", 'base64 < "$1"', "sh", hit], { cwd: root, on });
+  const r = await exec("sh", ["-c", '[ "$(wc -c < "$1")" -le 1048576 ] && base64 < "$1"', "sh", hit], { cwd: root, on });
   if (r.code !== 0) return null;
   const bytes = Buffer.from(r.stdout.replace(/\s+/g, ""), "base64");
-  // Named by its content: a changed icon is a new file, so nothing keeps showing the old one.
-  const name = `cache/t3-icons/${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}${hit.slice(hit.lastIndexOf(".")).toLowerCase()}`;
-  if (!(await fs.exists(`${appHome()}/${name}`))) {
-    await fs.mkdir(`${appHome()}/cache/t3-icons`, { recursive: true });
-    await fs.writeFile(`${appHome()}/${name}`, bytes);
-  }
-  return name;
+  if (!bytes.length) return null;
+  return thumbnail(bytes, hit.split(".").at(-1).toLowerCase());
 }
 
-// Where a space is now, as t3-spaces has it: its first terminal's live folder, else where it was made.
+async function thumbnail(bytes, ext) {
+  const dir = "cache/project-icons";
+  const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+  const name = `${dir}/${hash}.png`, home = appHome();
+  if (await fs.exists(`${home}/${name}`)) return name;
+  const source = `${home}/${dir}/${hash}.${ext}.source`;
+  await fs.mkdir(`${home}/${dir}`, { recursive: true });
+  await fs.writeFile(source, bytes);
+  // GPUI shrinks full-size images without enough filtering for thin favicon strokes.
+  const format = ext === "svg" ? "RSVG" : ext.toUpperCase();
+  const result = await exec("sh", ["-c", `
+    out=$(mktemp "$3.XXXXXX") || exit 1
+    trap 'rm -f -- "$out"' EXIT
+    "$1" -limit thread 1 -limit memory 32MiB -limit map 32MiB -limit disk 0 -limit width 2048 -limit height 2048 \\
+      -background none "$2" -filter Lanczos -resize 24x24 -gravity center -extent 24x24 "PNG32:$out" &&
+      mv -f -- "$out" "$3"
+  `, "sh", `${home}/bin/magick`, `${format}:${source}[${ext === "ico" ? -1 : 0}]`, `${home}/${name}`], { timeout: 5000 });
+  return result.code === 0 ? name : null;
+}
+
+// Where a space is now: its first terminal's live folder, else where it was made.
 export function placeOf(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps?.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+  const tabs = new Set((s?.tabs ?? []).map((c) => c.id));
+  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s?.folder;
 }
 
-// A terminal tab where the space is now, as its mark and folder say: Herdr's tab.new alone starts where the space was made.
-export const newTab = (s) => run("tab.new", { space: s.id, folder: placeOf(s, panes()) });
-
-// Shared KEY.spaceIcons: [machine, folder] -> the copy's path or null, so every mod shows what one found.
+// Share the result by machine and folder so every mod shows what one found.
 // shortcut: folders with an icon that no space uses any more stay listed; prune them if the list ever grows noticeably.
 const looked = new Map(); // [machine, folder] -> when this copy last looked
-const lastIcon = new Map(); // space -> its icon where it last had an answer
-const iconKey = (s, ps) => JSON.stringify([s.machine ?? null, placeOf(s, ps)]);
-function projectIcon(s, ps, follow) {
-  const folder = placeOf(s, ps);
-  if (!folder) return null;
-  const key = iconKey(s, ps), icons = shared(KEY.spaceIcons) ?? {}, known = icons[key] ?? null;
+function projectIcon(on, folder) {
+  const key = JSON.stringify([on, folder]), known = shared(ICONS)?.[key] ?? null;
   // As T3's cache: a found icon is looked for again after 10 minutes, a missing one after a minute.
   const stale = !looked.has(key) || Date.now() - looked.get(key) > (known ? 600000 : 60000);
-  if (stale && !(follow && key in icons)) {
+  if (stale) {
     looked.set(key, Date.now());
-    lookUp(s.machine ?? null, folder).then((found) => {
-      const all = shared(KEY.spaceIcons) ?? {};
+    lookUp(on, folder).then((found) => {
+      const all = shared(ICONS) ?? {};
       if (all[key] === found) return;
       // Each folder a terminal passes through would otherwise stay listed as having none.
-      const ps = panes(), used = new Set(spaces().map((x) => iconKey(x, ps)));
-      setShared(KEY.spaceIcons, { ...Object.fromEntries(Object.entries(all).filter(([k, icon]) => icon || used.has(k))), [key]: found });
+      const ps = panes(), used = new Set(spaces().map((s) => JSON.stringify([s.machine ?? null, placeOf(s, ps)])));
+      setShared(ICONS, { ...Object.fromEntries(Object.entries(all).filter(([k, icon]) => icon || used.has(k))), [key]: found });
     }, () => {}); // a machine away, no sh: the next look tries again
   }
-  // Until a place new to it answers (a cd), the space keeps the icon it had, not a flash of its letter.
-  if (!(key in icons)) return lastIcon.get(s.id) ?? null;
-  lastIcon.set(s.id, known);
   return known;
 }
