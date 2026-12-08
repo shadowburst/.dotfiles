@@ -415,7 +415,8 @@ rm -f "$f"; exit $code`;
     const r = await exec("sh", ["-c", script, "sh", source ?? "", file.left, file.right], { cwd, on });
     if (r.code !== 0) return { err: (r.stderr || r.stdout || "").trim() || `Neovim exited with code ${r.code}.` };
     const d = JSON.parse(r.stdout);
-    return { rows: diffRows(list(d.left), list(d.right), list(d.changes)) };
+    // `right`: the new side's lines, where review comments find their lines (comments.js).
+    return { rows: diffRows(list(d.left), list(d.right), list(d.changes)), right: list(d.right).map((l) => l.replace(/\r$/, "")) };
   } catch (e) {
     return { err: String(e) };
   }

@@ -8,7 +8,12 @@
 // one graph line per branch (compact), p pulls the selected branch,
 // Diff compares with a base: a dropdown above its files shows it and takes any branch.
 // Diff and Changes list the files, closed: a click, or Enter and Space with j and k in
-// the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua). The
+// the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua), one file
+// at a time. An open file draws its rows as plain elements, not a virtual list, so that
+// they take the mouse: a click on a line with a new side (a "+" shows on hover) starts a
+// review comment, a drag takes several lines (comments.js keeps them).
+// S pastes the selected worktree's comments into the focused terminal as one prompt,
+// copies them as Hex does (clip.sh) and deletes them. The
 // Commit view shows the same Changes list beside the message,
 // P pushes it (a rejected push asks for a force push with lease), c opens the
 // Commit view (all changes; its Generate button writes the message with `textgen`),
@@ -26,8 +31,10 @@
 // Choices open with Enter, Space or an arrow; Up/Down select, Enter confirms.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, Scrollbar, Textarea, TextareaState, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { closeOverlay, focused, panes, props, run, settings, spaces, theme } from "herdr";
+import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, ScrollHandle, Scrollbar, Textarea, TextareaState, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
+import { appHome, closeOverlay, exec, focused, panes, props, run, settings, spaces, theme } from "herdr";
+import * as fs from "fs/promises";
+import { Comments, anchor, reviewPrompt, scopeOf } from "./comments.js";
 import { placeOf, projectMark } from "./project.js";
 import {
   AGENT_KINDS, PREVIEW_MODES, attach, detectRepo, loadBranches,
@@ -56,6 +63,7 @@ const HELP = [
     ["/", "Filter the branches"],
     ["n", "New worktree"],
     ["c", "Commit every change"],
+    ["S", "Paste the review comments into the focused terminal, then delete them"],
     ["p", "Pull"],
     ["P", "Push"],
     ["f", "Fetch all remotes"],
@@ -79,7 +87,14 @@ const HELP = [
   ] },
   { id: "files", title: "Focused Diff and Changes", rows: [
     ["j k g G", "Select a file"],
-    ["↵ Space o", "Open or close the file's diff"],
+    ["↵ Space o", "Open the file's diff (it closes the open one), or close it"],
+  ] },
+  { id: "comment", title: "Review comments", rows: [
+    ["Click", "Comment on a line with a new side; drag for several lines, Shift-click to add lines"],
+    ["Ctrl-↵", "Save the comment (empty: delete it)"],
+    ["Ctrl-s", "Suggest a change: the lines as a suggestion block"],
+    ["Esc", "Cancel"],
+    ["S", "Paste every comment of the worktree, then delete them"],
   ] },
   { id: "filter", title: "Filter", rows: [
     ["↓ ↑ Ctrl-j Ctrl-k", "Select the next or previous branch"],
@@ -197,6 +212,16 @@ export default class Worktrees extends View {
     this.opened = new Set(); // the open files of the Diff and Changes tabs
     this.fileDiffs = {}; // CodeDiff's rows by blob pair: null while it loads
     this.fileCursor = 0;
+    // Review comments: the drag over the "+" gutter ({ scope, file, right, from, to }), and
+    // the open editor ({ scope, file, start, end, lines, id? }: id when it edits one).
+    this.comments = new Comments();
+    cx.spawn(async (cx) => { await this.comments.ready; cx.notify(); });
+    this.drag = null;
+    this.composer = null;
+    this.commentBox = TextareaState.new({ placeholder: "Leave a comment. Ctrl-s suggests a change; Ctrl-↵ saves." });
+    this.commentBox.set_auto_grow?.(3, 14);
+    this.plainScroll = ScrollHandle.new(); // the open file's plain rows (filesView)
+    this.plainRows = 30;
     // The Diff tab's base per row: the one picked in its dropdown, and diffBase's.
     this.diffBases = {};
     this.diffDefaults = {};
@@ -297,6 +322,9 @@ export default class Worktrees extends View {
       { keystroke: "ctrl-g", action: "wt_generate", context: "Worktrees" },
       { keystroke: "ctrl-g", action: "wt_generate", context: "WtPrompt > Input" },
       ...["enter", "shift-enter"].map((keystroke) => ({ keystroke, action: "wt_newline", context: "WtPrompt > Input" })),
+      { keystroke: "ctrl-enter", action: "wt_comment_save", context: "WtComment > Input" },
+      { keystroke: "ctrl-s", action: "wt_comment_suggest", context: "WtComment > Input" },
+      ...["enter", "shift-enter"].map((keystroke) => ({ keystroke, action: "wt_comment_newline", context: "WtComment > Input" })),
       ...["up", "down", "enter"].map((keystroke) => ({
         keystroke, action: `wt_branch_${keystroke}`, context: "WtBranch > Input",
       })),
@@ -611,9 +639,12 @@ export default class Worktrees extends View {
     cx.notify();
   }
 
+  // An open file's plain rows only reveal a row with the least move: going down, the
+  // page's last row is revealed (plainRows: what the area shows, from its height).
   scrollPreview(d) {
     this.scroll = Math.max(this.scroll + d, 0);
     this.previewScroll.scroll_to_item(this.scroll, "top");
+    this.plainScroll.scroll_to_item(d > 0 ? this.scroll + this.plainRows : this.scroll);
   }
 
   setPreview(mode, cx) {
@@ -700,17 +731,23 @@ export default class Worktrees extends View {
     });
   }
 
-  // Opens or closes a file of the Diff or Changes tab.
+  // Opens or closes a file of the Diff or Changes tab. One file is open at a time: its rows
+  // are plain elements (filesView), which a long list of them would make slow.
   toggleFile(i, cx) {
     const sel = this.previewFiles(), f = sel?.p.files[i];
     if (!f) return;
     this.fileCursor = i;
+    this.drag = null;
+    if (this.composer) this.closeComposer();
     const key = this.openKey(sel.r, sel.mode, f);
     if (this.opened.has(key)) this.opened.delete(key);
     else {
-      this.opened.add(key);
+      this.opened = new Set([key]);
       this.loadFile(sel.p, f, cx);
     }
+    const at = this.previewItems(sel).findIndex((it) => it.kind === "file" && it.i === i);
+    this.previewScroll.scroll_to_item(at, "top");
+    this.plainScroll.scroll_to_item(at);
     cx.notify();
   }
 
@@ -720,7 +757,117 @@ export default class Worktrees extends View {
     this.fileCursor = Math.min(Math.max(this.fileCursor + d, 0), sel.p.files.length - 1);
     const at = this.previewItems(sel).findIndex((it) => it.kind === "file" && it.i === this.fileCursor);
     this.previewScroll.scroll_to_item(at, "center");
+    this.plainScroll.scroll_to_item(at);
     cx.notify();
+  }
+
+  // ---------------------------------------------------------------- review comments
+
+  scope(r) {
+    return scopeOf(this.repo.machine, this.repo.root, rowKey(r));
+  }
+
+  // A press on a line's "+" starts a drag; Shift extends the open editor's lines instead.
+  startDrag(it, n, e, cx) {
+    const c = this.composer;
+    if (e.modifiers?.shift && c && !c.id && c.scope === it.scope && c.file === it.f.path) {
+      return this.openComposer({ ...c, start: Math.min(c.start, n), end: Math.max(c.end, n), body: this.commentBox.value() }, it.right, cx);
+    }
+    this.drag = { scope: it.scope, file: it.f.path, right: it.right, from: n, to: n };
+    cx.notify();
+  }
+
+  dragTo(n, cx) {
+    if (!this.drag || n === undefined || n === this.drag.to) return;
+    this.drag.to = n;
+    cx.notify();
+  }
+
+  // The release: on a row (n), else anywhere in the popup (the last row the drag reached).
+  endDrag(n, cx) {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    if (n !== undefined && n !== null) d.to = n;
+    this.openComposer({ scope: d.scope, file: d.file, start: Math.min(d.from, d.to), end: Math.max(d.from, d.to) }, d.right, cx);
+  }
+
+  openComposer(c, right, cx) {
+    this.composer = { ...c, lines: right ? right.slice(c.start - 1, c.end) : c.lines };
+    this.commentBox.set_value(c.body ?? "");
+    this.commentBox.focus();
+    cx.notify();
+  }
+
+  closeComposer() {
+    this.composer = null;
+    this.commentBox.set_value("");
+    this.previewHandle.focus();
+  }
+
+  saveComment(cx) {
+    const c = this.composer;
+    if (!c) return;
+    const body = this.commentBox.value().trim();
+    this.closeComposer();
+    const { scope, file, start, end, lines, id } = c;
+    const write = body ? this.comments.save({ id, scope, file, start, end, lines, body }) : id ? this.comments.remove([id]) : null;
+    this.persist(write, cx);
+    cx.notify();
+  }
+
+  deleteComment(id, cx) {
+    if (this.composer?.id === id) this.closeComposer();
+    this.persist(this.comments.remove([id]), cx);
+    cx.notify();
+  }
+
+  persist(write, cx) {
+    if (!write) return;
+    cx.spawn(async (cx) => {
+      try {
+        await write;
+      } catch (e) {
+        this.setMessage(`Cannot save the review comments: ${e.message ?? e}`, false);
+      }
+      cx.notify();
+    });
+  }
+
+  // The editor's lines as GitHub's suggestion block, at the cursor.
+  suggest() {
+    const c = this.composer;
+    if (c) this.commentBox.replace(`\`\`\`suggestion\n${c.lines.join("\n")}\n\`\`\`\n`);
+  }
+
+  // S: the selected worktree's comments as one prompt, pasted into the focused terminal
+  // without Enter. The clipboard keeps its item: clip.sh saves it, the text goes in its
+  // history (Noctalia), then it comes back. The pasted comments are deleted.
+  inject(cx) {
+    const r = this.view === "commit" ? this.sel : this.current();
+    if (!r || this.busy || !this.repo) return;
+    const list = this.comments.of(this.scope(r));
+    if (!list.length) return this.fail(`No review comments on ${rowName(r)}.`, cx);
+    const text = reviewPrompt(rowName(r), list);
+    const dir = `${appHome()}/cache/git-clip`, script = `${appHome()}/mods/git/clip.sh`;
+    this.busy = "Pasting the review comments…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(`${dir}/text`, text);
+        await exec("sh", [script, "save", dir]);
+        cx.write_to_clipboard(text);
+        run("terminal.paste");
+        await this.comments.remove(list.map((c) => c.id));
+        await exec("setsid", ["-f", "sh", script, "restore", dir]);
+      } catch (e) {
+        this.busy = null;
+        return this.fail(`Cannot paste the review comments: ${e.message ?? e}`, cx);
+      }
+      this.busy = null;
+      this.close();
+    });
   }
 
   // The rows of the Diff and Changes tabs: a summary, then each file's header and,
@@ -730,9 +877,11 @@ export default class Worktrees extends View {
     if (!p.files.length) return items;
     const sum = (k) => p.files.reduce((n, f) => n + (f[k] ?? 0), 0);
     items.push({ kind: "summary", key: "summary", size: 30, add: sum("add"), del: sum("del") });
+    const scope = this.scope(r);
     p.files.forEach((f, i) => {
       const open = this.opened.has(this.openKey(r, mode, f));
-      items.push({ kind: "file", key: `file:${i}`, size: 30, f, i, open });
+      const comments = this.comments.of(scope, f.path);
+      items.push({ kind: "file", key: `file:${i}`, size: 30, f, i, open, count: comments.length });
       if (!open) return;
       const note = (text, tone) => items.push({ kind: "note", key: `note:${i}`, size: 30, text, tone });
       const diff = this.fileDiffs[this.diffKey(p, f)];
@@ -740,9 +889,37 @@ export default class Worktrees extends View {
       else if (!diff) note("Loading CodeDiff…");
       else if (diff.err) note(`CodeDiff failed: ${diff.err}`, "error");
       else if (!diff.rows.length) note(f.status === "R" ? "Renamed without changes." : "No content changes.");
-      else diff.rows.forEach((row, j) => items.push({ kind: "row", key: `row:${i}:${j}`, size: 18, row }));
+      else this.fileRows(items, { f, i, scope, comments, diff });
     });
     return items;
+  }
+
+  // An open file's rows, each comment below its last line, and the editor below its own.
+  // A comment whose lines are gone (outdated) or hidden in a gap comes first.
+  fileRows(items, { f, i, scope, comments, diff }) {
+    const right = diff.right ?? [];
+    const shown = new Set(diff.rows.map((row) => row.right?.n).filter(Boolean));
+    const below = new Map(), noted = new Set();
+    const ed = this.composer?.scope === scope && this.composer.file === f.path ? this.composer : null;
+    const comment = (c, at, where) => (ed?.id === c.id
+      ? { kind: "composer", key: "composer", ...(where ? { where } : {}) }
+      : { kind: "comment", key: `comment:${c.id}`, c, at, where });
+    for (const c of comments) {
+      const at = anchor(c, right), end = at === null ? null : at + c.end - c.start;
+      if (at !== null && shown.has(end)) {
+        below.set(end, [...(below.get(end) ?? []), comment(c, at)]);
+        for (let n = at; n <= end; n++) noted.add(n);
+      } else items.push(comment(c, at, at === null ? "outdated" : "hidden"));
+    }
+    const d = this.drag?.scope === scope && this.drag.file === f.path ? this.drag : null;
+    const [lo, hi] = d ? [Math.min(d.from, d.to), Math.max(d.from, d.to)] : ed && !ed.id ? [ed.start, ed.end] : [0, -1];
+    diff.rows.forEach((row, j) => {
+      const n = row.right?.n;
+      items.push({ kind: "row", key: `row:${i}:${j}`, size: 18, row, f, scope, right, picked: n >= lo && n <= hi, noted: noted.has(n) });
+      if (n === undefined) return;
+      items.push(...(below.get(n) ?? []));
+      if (ed && !ed.id && ed.end === n) items.push({ kind: "composer", key: "composer" });
+    });
   }
 
   selectRef(key, cx) {
@@ -1281,6 +1458,7 @@ export default class Worktrees extends View {
     const key = typed ? e.key_char : e.keystroke;
     if (key === "?" || (this.help && key === "q")) return this.showHelp(!this.help, cx);
     if (this.help || this.busy || key === "tab" || key === "shift-tab" || key === "escape") return;
+    if (key === "S" && (this.view === "list" || this.view === "commit")) return this.inject(cx);
     // A focused pane keeps its navigation keys; every other key acts as in the list.
     if (graphFocus && this.graph.key(key, cx)) return;
     if (previewFocus) {
@@ -1333,6 +1511,11 @@ export default class Worktrees extends View {
 
   escape(cx) {
     if (this.help) return this.showHelp(false, cx);
+    if (this.composer || this.drag) {
+      this.drag = null;
+      if (this.composer) this.closeComposer();
+      return cx.notify();
+    }
     // A running action goes on without the popup.
     if (this.watching) return this.close();
     if (this.busy || this.running) return;
@@ -1384,6 +1567,11 @@ export default class Worktrees extends View {
         if (text !== undefined) (this.view === "commit" ? this.commitMsg : this.prompt).replace(text);
       })
       .on_action("wt_newline", () => (this.view === "commit" ? this.commitMsg : this.prompt).replace("\n"))
+      .on_action("wt_comment_save", (_e, cx) => this.saveComment(cx))
+      .on_action("wt_comment_suggest", () => this.suggest())
+      .on_action("wt_comment_newline", () => this.commentBox.replace("\n"))
+      // A drag released outside the rows still ends there.
+      .on_mouse_up("left", (_e, cx) => this.endDrag(null, cx))
       .on_action("wt_tab", (_e, cx) => this.tabKey(1, cx))
       .on_action("wt_shift_tab", (_e, cx) => this.tabKey(-1, cx))
       .on_action("wt_down", (_e, cx) => this.move(1, cx))
@@ -1503,6 +1691,14 @@ export default class Worktrees extends View {
     const items = sel ? this.previewItems(sel) : [];
     if (r && !sel) return v_flex().flex_1().items_center().justify_center().text_color(t.dim).child(svg(ICON("spinner")).size(18).spin(900));
     if (!items.length) return v_flex().flex_1().items_center().justify_center().text_color(sel?.p.err ? t.blocked : t.dim).child(sel?.p.err || (r ? "Nothing to show." : ""));
+    // An open file: plain elements, so that its rows take the mouse (review comments).
+    if (items.some((it) => !["summary", "file"].includes(it.kind))) {
+      return v_flex().id("wt-preview-plain").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.plainScroll)
+        .font_family(mono).text_size(11.5)
+        .on_size_change((size, cx) => { this.plainRows = Math.max(1, Math.floor(size.height / 18) - 1); })
+        .on_mouse_up("left", (_e, cx) => this.endDrag(null, cx))
+        .children(items.map((it) => this.plainItemView(it, sel.p, t).flex_none()));
+    }
     return div().flex_1().min_h(0).relative().font_family(mono).text_size(11.5)
       .child(v_virtual_list("wt-preview", items.length, items.map((it) => it.size), (i) => items[i].key,
         (range) => items.slice(range.start, range.end).map((it) => this.previewItemView(it, sel.p, t)))
@@ -1514,6 +1710,60 @@ export default class Worktrees extends View {
           this.toggleFile(Number(i), cx);
         }))
       .child(Scrollbar.vertical("wt-preview").absolute().inset_0());
+  }
+
+  // An item of an open file's list, with its own handlers (no virtual list here).
+  plainItemView(it, p, t) {
+    if (it.kind === "file") {
+      return this.previewItemView(it, p, t).id(`wt-file-${it.i}`).on_click((_e, cx) => {
+        this.previewHandle.focus();
+        this.toggleFile(it.i, cx);
+      });
+    }
+    if (it.kind === "comment") return this.commentView(it, t);
+    if (it.kind === "composer") return this.composerView(it, t);
+    if (it.kind !== "row" || it.row.gap) return this.previewItemView(it, p, t);
+    // A press anywhere on a line with a new side starts a comment. The move and release
+    // handlers only during a drag: a script call on every pointer move is slow.
+    const n = it.row.right?.n;
+    return this.previewItemView(it, p, t)
+      .when(n !== undefined, (el) => el.cursor_pointer().on_mouse_down("left", (e, cx) => this.startDrag(it, n, e, cx)))
+      .when(n !== undefined && Boolean(this.drag), (el) => el
+        .on_mouse_move((_e, cx) => this.dragTo(n, cx))
+        .on_mouse_up("left", (_e, cx) => this.endDrag(n, cx)));
+  }
+
+  // Under a comment's last line, on the new side: its lines, its text, edit and delete.
+  // An outdated comment (its lines changed) or a hidden one (in a gap) says so.
+  commentView(it, t) {
+    const { c } = it;
+    const lines = c.start === c.end ? `Line ${c.start}` : `Lines ${c.start}–${c.end}`;
+    const moved = it.at !== null && it.at !== undefined && it.at !== c.start ? ` · now ${it.at}` : "";
+    const where = it.where === "outdated" ? " · outdated: these lines changed" : it.where === "hidden" ? " · not shown in this diff" : "";
+    const box = v_flex().flex_1().min_w(0).m(6).p(10).gap(6).rounded(8).border(1)
+      .border_color(it.where === "outdated" ? alpha(t.ansi3, 0.6) : t.border).bg(t.raised)
+      .child(h_flex().gap(6).items_center().text_size(11).text_color(it.where === "outdated" ? t.ansi3 : t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(`${lines}${moved}${where}`))
+        .child(iconButton(t, `wt-c-edit-${c.id}`, ICON("square-pen"), "Edit the comment", (_e, cx) => this.openComposer(c, null, cx)))
+        .child(iconButton(t, `wt-c-del-${c.id}`, ICON("x"), "Delete the comment", (_e, cx) => this.deleteComment(c.id, cx))))
+      .child(div().text_size(12.5).text_color(t.foreground).child(TextView.markdown(`wt-c-${c.id}`, c.body).selectable()));
+    return h_flex().w_full().when(!it.where, (el) => el.child(div().flex_1())).child(box);
+  }
+
+  // The open editor, below the last line it comments on.
+  composerView(it, t) {
+    const c = this.composer;
+    const lines = c.start === c.end ? `line ${c.start}` : `lines ${c.start}–${c.end}`;
+    const ui = this.ui(t);
+    const box = v_flex().flex_1().min_w(0).m(6).p(10).gap(8).rounded(8).border(1).border_color(t.accent).bg(t.background)
+      .child(div().text_size(11).text_color(t.dim).child(`${c.id ? "Edit the comment on" : "Comment on"} ${lines}`))
+      .child(div().key_context("WtComment").min_h(60).text_size(12.5)
+        .child(Textarea.new(this.commentBox).w_full().accessibility_label("Review comment").text_color(t.foreground)))
+      .child(h_flex().gap(8).justify_end()
+        .child(ui.button("c-suggest", "Suggest", "Ctrl S", () => this.suggest()))
+        .child(ui.button("c-cancel", "Cancel", "Esc", (cx) => { this.closeComposer(); cx.notify(); }))
+        .child(ui.button("c-save", c.id ? "Save" : "Comment", "Ctrl ↵", (cx) => this.saveComment(cx), "primary")));
+    return h_flex().w_full().when(!it.where, (el) => el.child(div().flex_1())).child(box);
   }
 
   previewItemView(it, p, t) {
@@ -1540,6 +1790,9 @@ export default class Worktrees extends View {
           .when(f.path !== f.old, (el) => el.child(div().flex_none().text_color(t.dim).child(`${f.old} → `)))
           .child(div().flex_none().text_color(t.muted).child(f.path.slice(0, slash + 1)))
           .child(div().flex_none().text_color(t.foreground).child(f.path.slice(slash + 1))))
+        .when(it.count > 0, (el) => el.child(h_flex().flex_none().gap(4).px(6).h(18).items_center().rounded(4)
+          .bg(alpha(t.accent, 0.14)).text_color(t.accent).text_size(10.5).accessibility_label(`${it.count} review comments`)
+          .child(svg(ICON("square-pen")).size(11)).child(String(it.count))))
         .child(f.add === null ? div().flex_none().text_color(t.dim).child("binary") : counts(f.add, f.del));
     }
     if (it.kind === "note") {
@@ -1552,15 +1805,29 @@ export default class Worktrees extends View {
         .child(`⋯ ${row.gap} unchanged ${row.gap === 1 ? "line" : "lines"}`);
     }
     // One side of a CodeDiff row: line number, then the line with its changed characters.
-    const side = (s, tone, border) => {
+    // The new side of an open file starts with the review gutter: a "+" in the row's own
+    // text color, clear until the pointer is anywhere on the row (a native hover style on
+    // the row, which has an id), and a bar on lines that a comment covers. A press on it
+    // starts a comment (startDrag).
+    const side = (s, tone, border, gutter) => {
       const el = h_flex().flex_1().min_w(0).h_full().overflow_hidden().when(border, (el) => el.border_l(1).border_color(t.border));
       if (!s) return el.bg(alpha(t.foreground, 0.035));
       return el.when(row.change, (el) => el.bg(alpha(tone, 0.1)))
-        .child(div().flex_none().w(42).pr(8).text_right().text_color(row.change ? tone : t.dim).child(String(s.n)))
+        .when(gutter, (el) => el
+          .child(div().id(`wt-plus-${it.key}`).flex_none().w(16).h_full().flex().items_center().justify_center().cursor_pointer()
+            .font_semibold().when(it.noted, (el) => el.border_l(2).border_color(t.accent))
+            .hover((st) => st.bg(t.accent).text_color(t.accent_foreground))
+            .child("+")))
+        .child(div().flex_none().w(gutter ? 32 : 42).pr(8).text_right().text_color(row.change ? tone : t.dim).child(String(s.n)))
         .child(h_flex().flex_none().text_color(t.foreground).children(s.parts.map(([text, marked]) =>
           div().flex_none().whitespace_nowrap().when(marked && row.change, (el) => el.bg(alpha(tone, 0.32))).child(text || " "))));
     };
-    return h_flex().h(18).w_full().child(side(row.left, t.ansi1, false)).child(side(row.right, t.ansi2, true));
+    const gutter = Boolean(it.scope) && Boolean(row.right);
+    return h_flex().h(18).w_full()
+      .when(gutter, (el) => el.id(`wt-line-${it.key}`).text_color(alpha(t.accent, 0))
+        .when(it.picked, (el) => el.bg(alpha(t.accent, 0.2)))
+        .hover((st) => st.bg(alpha(t.accent, 0.1)).text_color(t.accent)))
+      .child(side(row.left, t.ansi1, false, false)).child(side(row.right, t.ansi2, true, gutter));
   }
 
   rowView(r, selected, t, ui) {

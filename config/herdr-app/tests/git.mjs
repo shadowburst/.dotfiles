@@ -25,6 +25,8 @@ const ranTasks = {};
 let watchCode = 0;
 let opencodeLists = []; // OpenCode's /api/model answers in turn; the last one stays
 let draftWrites = 0;
+let commentFile = null; // data/git-comments.json
+const commentWrites = [];
 const context = vm.createContext({ console, localStorage: { getItem() { return null; }, setItem(key) { if (key === "draft") draftWrites++; }, removeItem() {} } });
 const module = (values) => new vm.SyntheticModule(Object.keys(values), function () {
   for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -58,11 +60,17 @@ const base = module({ ...Object.fromEntries([
   Scrollbar: { vertical: element },
   v_virtual_list(id, count, sizes, key, render) { virtualLists++; const record = { count, sizes, key, render }; lists.set(id, record); return element(record); },
   InputState: { new: state }, TextareaState: { new: state }, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) },
-  ScrollHandle: { new: () => ({ scroll_to_item() {} }) } });
+  ScrollHandle: { new: () => ({ scroll_to_item() {} }) }, TextView: { markdown: element } });
 const herdr = module({
   agents() { return testAgents; }, appHome() { return "/config/herdr-app"; }, home() { return "/home/test"; }, panes() { return testPanes; },
   terminals() { return testTerminals; }, notify(notice) { taskNotices.push(notice); },
-  async readTextFile(path) { for (const name of ["create.py", "codediff.lua"]) if (path.endsWith(`/${name}`)) return readFile(new URL(`../mods/git/${name}`, import.meta.url), "utf8"); }, spaces() { return testSpaces; },
+  async readTextFile(path) { if (path.endsWith("/git-comments.json")) return commentFile; for (const name of ["create.py", "codediff.lua"]) if (path.endsWith(`/${name}`)) return readFile(new URL(`../mods/git/${name}`, import.meta.url), "utf8"); }, spaces() { return testSpaces; },
+  async writeTextFile(path, text, expected) {
+    if ((commentFile ?? null) !== expected) throw new Error("stale");
+    commentFile = text;
+    commentWrites.push(path);
+    return null;
+  },
   closeOverlay(id) { closedOverlays.push(id); }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return {}; },
   shared(key) { return testShared[key]; }, setShared(key, value) { testShared[key] = value; },
   machines() { return []; }, openOverlay(spec) { overlays.push(spec); return `o${overlays.length}`; }, async hc(args) {
@@ -110,7 +118,7 @@ const herdr = module({
     if (command === "python3") return { code: 1, stdout: "", stderr: "no fetch yet" };
     if (command === "rm") return { code: 0, stdout: "", stderr: "" };
     if (command === "tail") return { code: 0, stdout: "Saved setup output", stderr: "" };
-    if (command === "sleep") return { code: 0, stdout: "", stderr: "" };
+    if (command === "sleep" || command === "setsid") return { code: 0, stdout: "", stderr: "" };
     if (command === "sh" && args.includes("/api/model")) return { code: 0, stdout: JSON.stringify({ data: opencodeLists.length > 1 ? opencodeLists.shift() : opencodeLists[0] ?? [] }), stderr: "" };
     if (command === "sh") return { code: 0, stdout: args.includes("/api/provider") ? '{"data":[]}' : "/home/test/.cache/herdr-worktrees/task-abc", stderr: "" };
     if (command === "wt") return { code: 0, stdout: JSON.stringify({ repo: { default_branch: "develop" }, items: [{ branch: "develop", worktree: { path: cwd, main: true } }] }) };
@@ -160,8 +168,12 @@ const uiKit = async (mod) => {
   await ui.link((name) => ({ "gpui-kit": kit, "gpui-base": base })[name]);
   return ui;
 };
+const comments = new vm.SourceTextModule(await readFile(new URL("../mods/git/comments.js", import.meta.url), "utf8"), { context });
+await comments.link(() => herdr);
+const clipWrites = [];
+const fsMock = module({ async mkdir() {}, async writeFile(path, text) { clipWrites.push([path, text]); } });
 const main = new vm.SourceTextModule(await readFile(new URL("../mods/git/main.js", import.meta.url), "utf8"), { context });
-await main.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project, "./ui.js": await uiKit("git") })[name]);
+await main.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "fs/promises": fsMock, "./comments.js": comments, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project, "./ui.js": await uiKit("git") })[name]);
 await main.evaluate();
 
 async function launch(prompt = "", remote = "", machine = null) {
@@ -1271,18 +1283,88 @@ try {
     assert.equal(popup.fileCursor, 1);
     assert.deepEqual(plain(popup.previewItems(popup.previewFiles()).at(-1).text), "Binary file.", "Space opens the file under the cursor");
     popup.toggleFile(0, cx);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "file", "note"], "A second toggle closes the file");
+    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "file"], "Opening a file closes the open one");
     popup.toggleFile(0, cx);
-    popup.fileDiffs[JSON.stringify([null, fixtureRoot, "1", "2"])] = { rows: plain(d.diffRows(["a x"], ["a y", "b"], [{ original: { start_line: 1, end_line: 2 }, modified: { start_line: 1, end_line: 3 }, inner_changes: [] }])) };
+    assert.deepEqual(plain(kinds()), ["summary", "file", "file"], "A second toggle closes the file");
+    const fileKey = JSON.stringify([null, fixtureRoot, "1", "2"]);
+    popup.fileDiffs[fileKey] = { right: ["a y", "b"], rows: plain(d.diffRows(["a x"], ["a y", "b"], [{ original: { start_line: 1, end_line: 2 }, modified: { start_line: 1, end_line: 3 }, inner_changes: [] }])) };
     const t = Object.fromEntries(["background", "accent", "border", "selected", "hover", "foreground", "muted", "dim", "raised", "blocked", "input", "ansi1", "ansi2", "ansi3", "ansi4"].map((k) => [k, "#abcdef"]));
     popup.listView(t, popup.ui(t));
     const preview = lists.get("wt-preview");
-    assert.equal(preview.count, 6, "Summary, two headers, two diff rows and a note");
+    assert.equal(preview.count, 3, "Closed files: a summary and two headers in the virtual list");
     deferred = true;
     preview.render({ start: 0, end: preview.count });
     deferred = false;
     preview.on_item_click[0]("file:0", cx);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "file", "note"], "A click on a header closes the file");
+    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "row", "file"], "A click on a header opens the file");
+    lists.delete("wt-preview");
+    popup.listView(t, popup.ui(t));
+    assert(!lists.has("wt-preview"), "An open file draws plain rows, which take the mouse");
+
+    // Review comments: a drag over the "+" gutter takes lines, the editor opens below the last.
+    const lineRows = () => popup.previewItems(popup.previewFiles()).filter((it) => it.kind === "row");
+    popup.startDrag(lineRows()[0], 1, { modifiers: {} }, cx);
+    popup.dragTo(2, cx);
+    assert.deepEqual(plain(lineRows().map((it) => it.picked)), [true, true], "The dragged lines show as picked");
+    popup.endDrag(null, cx);
+    assert.deepEqual(plain({ start: popup.composer.start, end: popup.composer.end, lines: popup.composer.lines }), { start: 1, end: 2, lines: ["a y", "b"] });
+    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "row", "composer", "file"], "The editor is below the last line");
+    popup.listView(t, popup.ui(t));
+    popup.commentBox.set_value("Rename y.\n");
+    popup.suggest();
+    assert.equal(popup.commentBox.value(), "Rename y.\n```suggestion\na y\nb\n```\n", "Suggest adds the lines as a suggestion block");
+    popup.saveComment(cx);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(popup.composer, null);
+    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "row", "comment", "file"], "The comment shows below its last line");
+    assert.equal(popup.previewItems(popup.previewFiles())[1].count, 1, "The file's header counts its comments");
+    popup.listView(t, popup.ui(t));
+    assert.equal(JSON.parse(commentFile).comments.length, 1, "The comment is kept in data/git-comments.json");
+    const reopened = new main.namespace.default();
+    reopened.init({}, { ...cx, spawn() {} });
+    await reopened.comments.ready;
+    assert.equal(reopened.comments.list[0]?.body, "Rename y.\n```suggestion\na y\nb\n```", "A popup opened again reads it back");
+
+    // The code moves: the comment follows its lines. They change: it is outdated, first in the file.
+    const { anchor, reviewPrompt } = comments.namespace;
+    const saved = popup.comments.list[0];
+    assert.equal(anchor(saved, ["new", "a y", "b"]), 2, "Lines that moved down are found");
+    assert.equal(anchor(saved, ["a z", "b"]), null, "Changed lines make the comment outdated");
+    popup.fileDiffs[fileKey] = { ...popup.fileDiffs[fileKey], right: ["a z", "b"] };
+    const outdated = popup.previewItems(popup.previewFiles()).find((it) => it.kind === "comment");
+    assert.equal(outdated.where, "outdated");
+    assert.deepEqual(plain(kinds()), ["summary", "file", "comment", "row", "row", "file"], "An outdated comment comes before the rows");
+    popup.fileDiffs[fileKey] = { ...popup.fileDiffs[fileKey], right: ["a y", "b"] };
+
+    // The prompt: each comment's place, its lines, its text, and the suggestion in plain words.
+    const prompt = reviewPrompt("child", [saved]);
+    assert.match(prompt, /^Please address these review comments on child\./);
+    assert(prompt.includes("1. a:1-2\n```\na y\nb\n```\nRename y.\nSuggested change: replace lines 1-2 with:\n```\na y\nb\n```"), prompt);
+    assert(reviewPrompt("x", [{ ...saved, lines: ["```js"], start: 3, end: 3, body: "No." }]).includes("1. a:3\n````\n```js\n````\nNo."), "A fence is longer than the code's backticks");
+
+    // S pastes them into the focused terminal and deletes them; the clipboard goes through clip.sh.
+    let clip = null;
+    const sendCx = { ...cx, write_to_clipboard(text) { clip = text; } };
+    sendCx.spawn = (fn) => fn(sendCx);
+    calls = [];
+    execCalls.length = 0;
+    closedOverlays.length = 0;
+    testProps = { overlay: "git-popup" };
+    popup.previewHandle.is_focused = () => false;
+    popup.handle.is_focused = () => true;
+    popup.key({ key_char: "S", modifiers: {}, keystroke: "shift-s" }, sendCx);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(clip, prompt, "The prompt is on the clipboard");
+    assert.deepEqual(plain(calls.map((c) => c.command)), ["terminal.paste"], "It is pasted, without Enter");
+    assert.deepEqual(plain(execCalls.map((c) => [c.command, c.args.slice(-2)])), [
+      ["sh", ["save", "/config/herdr-app/cache/git-clip"]], ["setsid", ["restore", "/config/herdr-app/cache/git-clip"]]], "The clipboard is saved before, and restored after");
+    assert.deepEqual(clipWrites.at(-1), ["/config/herdr-app/cache/git-clip/text", prompt]);
+    assert.equal(JSON.parse(commentFile).comments.length, 0, "Pasted comments are deleted");
+    assert.deepEqual(closedOverlays, ["git-popup"], "The popup closes");
+    popup.key({ key_char: "S", modifiers: {}, keystroke: "shift-s" }, sendCx);
+    assert.match(popup.message, /No review comments/);
+    popup.handle.is_focused = () => false;
+    popup.message = "";
 
     // Diff's dropdown shows the default base; a pick loads another list; the default clears the pick.
     popup.preview = 1;
