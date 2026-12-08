@@ -5,6 +5,7 @@ import { focusPane } from "./zoom.js";
 import { dragGone, POINTER_WATCH, pointerMoved } from "./tip.js";
 import { detailsAt, detailsFor } from "./details.js";
 import { MOTION } from "./motion.js";
+import { alpha } from "./ui.js";
 import { SLIM, CARD_GAP, LIST_TOP } from "./list-view.js";
 import { byCard } from "./row-model.js";
 import { setPinned, unpin } from "./pins.js";
@@ -55,11 +56,12 @@ export function inboxDrag(view, t, model, actions) {
   const hot = (s) => target === s && (Boolean(plan) || s === from);
   const verb = !plan ? null : plan.section === "pinned" ? (from === "pinned" ? null : "pin")
     : plan.section === "settled" ? "settle" : from === "pinned" ? "unpin" : from === "settled" ? "unsettle" : from === "snoozed" ? "wake" : null;
-  const BADGE = { pin: ["mods/t3-inbox/icons/pin.svg", "Pin"], unpin: ["mods/t3-inbox/icons/pin-off.svg", "Unpin"],
-    settle: ["mods/t3-inbox/icons/circle-check.svg", "Settle"], unsettle: ["mods/t3-inbox/icons/undo.svg", "Un-settle"], wake: ["mods/t3-inbox/icons/alarm-clock-off.svg", "Wake"] };
-  const badge = (v) => h_flex().id(`badge-${v}`).h(20).px(6).gap(4).flex_none().items_center().rounded(4)
-    .border(1).border_color(t.accent + "66").bg(t.accent + "1a").text_size(11).font_medium().text_color(t.accent)
-    .child(svg(BADGE[v][0]).size(12).flex_none().text_color(t.accent)).child(BADGE[v][1]);
+  const BADGE = { pin: ["mods/inbox/icons/pin.svg", "Pin"], unpin: ["mods/inbox/icons/pin-off.svg", "Unpin"],
+    settle: ["mods/inbox/icons/circle-check.svg", "Settle"], unsettle: ["mods/inbox/icons/undo.svg", "Un-settle"], wake: ["mods/inbox/icons/alarm-clock-off.svg", "Wake"] };
+  // As the kit's badge (ui.js), with the Inbox's own icons.
+  const badge = (v) => h_flex().id(`badge-${v}`).h(20).px(7).gap(4).flex_none().items_center().rounded_full()
+    .bg(alpha(t.accent, 0.14)).text_size(11).font_medium().text_color(t.accent)
+    .child(svg(BADGE[v][0]).size(11).flex_none().text_color(t.accent)).child(BADGE[v][1]);
 
   // Settled shows one page; while a drag moves a row out of it the next row fills in, and one settled into
   // it pushes the page's last row out of sight.
@@ -95,13 +97,13 @@ export function inboxDrag(view, t, model, actions) {
     .when(i === xs.length - 1, (el) => el.child(gap(`end-${section}`))));
   // T3's boundaries: Pinned and Active labels, shown only while dragging; the list opens room for them.
   const boundary = (id, text, section, to) => h_flex().id(id).flex_none().overflow_hidden().h(dragging ? 24 : 0)
-    .transition("height", MOTION).px(10).gap(8).items_center().text_size(12).font_medium()
+    .transition("height", MOTION).px(10).gap(8).items_center().text_size(11).font_semibold()
     .on_mouse_move((_e, cx) => aim(to, cx))
     .when(dragging, (el) => el.child(div().text_color(hot(section) ? t.accent : t.muted).child(text))
       .child(div().flex_1().h(1).bg(hot(section) ? t.accent + "80" : t.border)));
   // An empty section still takes a drop: T3's dashed placeholder, accent while it's the target.
   const placeholder = (section, text) => div().id(`${section}-placeholder`).h(36).mx(2).mb(CARD_GAP).flex_none().flex().items_center().justify_center()
-    .rounded(6).border(1).border_dashed().text_size(12)
+    .rounded(8).border(1).border_dashed().text_size(12)
     .border_color(hot(section) ? t.accent + "66" : t.border).text_color(hot(section) ? t.accent : t.muted)
     .when(hot(section), (el) => el.bg(t.accent + "0d"))
     .on_mouse_move((_e, cx) => aim({ section }, cx))
@@ -239,7 +241,7 @@ export function inboxDrag(view, t, model, actions) {
   const ghost = (draw) => {
     return !lifted || d.y == null ? null : div().id("drag-ghost").absolute().left(8).right(8)
       .top(ghostTop())
-      .rounded(6).bg(t.selected).shadow_lg()
+      .rounded(8).bg(t.selected).shadow_lg()
       .child(fromShelf ? draw.slim(lifted, true) : draw.card(lifted, true));
   };
 

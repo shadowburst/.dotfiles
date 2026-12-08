@@ -32,7 +32,7 @@
               "id": "inbox",
               "type": "block",
               "content": {
-                "mod": "t3-inbox"
+                "mod": "inbox"
               }
             }
           ],

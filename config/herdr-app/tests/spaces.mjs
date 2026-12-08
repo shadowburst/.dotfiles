@@ -49,7 +49,7 @@ const herdr = module({
 });
 const pr = module({ PullRequests: class {} });
 const source = await readFile(new URL("../mods/spaces-pr/project.js", import.meta.url), "utf8");
-for (const mod of ["git", "t3-inbox"]) {
+for (const mod of ["git", "inbox"]) {
   assert.equal(await readFile(new URL(`../mods/${mod}/project.js`, import.meta.url), "utf8"), source, `Keep ${mod}'s isolated copy in sync`);
 }
 const project = new vm.SourceTextModule(source, { context });
@@ -64,13 +64,13 @@ const { activity, default: Spaces } = main.namespace;
 const agent = (status, title = status, space = "root") => ({ status, title, space, program: { name: "OpenCode", icon: "icons/opencode.svg", tint: true } });
 
 assert.equal(activity([]).label, "No agents");
-for (const [status, label] of [["blocked", "Needs input"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"], ["unexpected", "Unknown"], ["constructor", "Unknown"]]) {
+for (const [status, label] of [["blocked", "Needs you"], ["done", "Done"], ["working", "Working"], ["idle", "Idle"], ["unexpected", "Unknown"], ["constructor", "Unknown"]]) {
   assert.equal(activity([agent(status)]).label, label);
 }
 const list = [agent("working"), agent("idle"), agent("done"), agent("blocked", "Approve database change"), agent("working")];
 const mixed = activity(list);
 assert.equal(mixed.status, "blocked");
-assert.equal(mixed.label, "1 needs input · 1 finished · 2 working · 1 idle");
+assert.equal(mixed.label, "1 needs you · 1 done · 2 working · 1 idle");
 assert.equal(mixed.agent, list[3]);
 assert.equal(list[0].status, "working", "Do not reorder live agent data");
 assert.equal(activity(list.filter(a => a.status !== "blocked")).status, "done");

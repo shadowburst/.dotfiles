@@ -3,7 +3,7 @@
 // now has a dot, and opening it goes to that terminal; any other opens in a new tab of the
 // space that shows its folder, else in a new space.
 // A dialog. Key command: "mod.open:history" (toggles). Type to filter, ↑/↓ (or Ctrl+J/K, Ctrl+N/P) and Enter to open,
-// ctrl+d to hide a session, ctrl+r to read again, Esc to close.
+// ctrl+d to hide a session, ctrl+r to read again, ctrl+/ for every key, Esc to close.
 // A scope shows only the sessions of one worktree, of one repository (all its worktrees), or all.
 // It starts on the worktree of the focused terminal; Tab / Shift+Tab widen and narrow it, and
 // Alt+↓ or a click on it lists every repository and worktree.
@@ -11,19 +11,28 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, closeOverlay, exec, focused, home, panes, props, run, setShared, shared, spaces, theme } from "herdr";
+import { ICON, alpha, button, empty, footer, header, iconButton, kbd, keyList, loading, refreshIcon, search } from "./ui.js";
 
 const LIMIT = 200; // the scope filters these, so read more than one screen
 const HIDDEN = "history.hidden"; // shared: the session ids hidden with ctrl+d or ×, newest last
 const KEEP_HIDDEN = 500;
-const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const AGENTS = { opencode: "OpenCode", claude: "Claude Code", codex: "Codex" };
 const DAY = 86_400_000;
-
-// A theme color with an alpha (0..1); theme colors are #rrggbb.
-function alpha(color, a) {
-  if (!/^#[0-9a-f]{6}$/i.test(color ?? "")) return color;
-  return color + Math.round(a * 255).toString(16).padStart(2, "0");
-}
+const HELP = [
+  { id: "list", title: "Sessions", rows: [
+    ["↓ ↑ Ctrl-j Ctrl-k", "Select the next or previous session"],
+    ["↵", "Open the session"],
+    ["Ctrl-d", "Hide the session"],
+    ["Ctrl-r", "Read the sessions again"],
+    ["Ctrl-/", "Show or hide every key"],
+    ["Esc", "Close"],
+  ] },
+  { id: "scope", title: "Scope", rows: [
+    ["Tab", "Wider: the repository, then all folders"],
+    ["⇧Tab", "Narrower"],
+    ["Alt-↓", "List every repository and worktree"],
+  ] },
+];
 
 function age(ms, now) {
   const m = Math.max(0, Math.round((now - ms) / 60_000));
@@ -94,6 +103,8 @@ export default class History extends View {
     this.scopesOpen = false;
     this.scopeAt = 0;
     this.scopeOver = false;
+    this.help = false; // the key list shows in place of the sessions
+    this.searching = true; // the search field has the keyboard
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
     this.scopeScroll = ScrollHandle.new();
@@ -104,6 +115,8 @@ export default class History extends View {
       this.scroll.scroll_to_item(0);
       cx.notify();
     });
+    this.input.on("focus", (_e, cx) => { this.searching = true; cx.notify(); });
+    this.input.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
     this.input.on("submit", (_e, cx) => {
       if (this.scopesOpen) return this.pickScope(this.scopes()[this.scopeAt]?.key, cx);
       this.open(this.rows()[this.at]);
@@ -114,6 +127,7 @@ export default class History extends View {
       { keystroke: "shift-tab", action: "history_narrower", context },
       { keystroke: "alt-down", action: "history_scopes", context },
       { keystroke: "escape", action: "history_escape", context },
+      { keystroke: "ctrl-/", action: "history_help", context },
       // The search field keeps the letters: Ctrl-j/n and Ctrl-k/p move the list.
       ...["ctrl-j", "ctrl-n"].map((keystroke) => ({ keystroke, action: "history_down", context })),
       ...["ctrl-k", "ctrl-p"].map((keystroke) => ({ keystroke, action: "history_up", context })),
@@ -232,7 +246,14 @@ export default class History extends View {
 
   escape(cx) {
     if (this.scopesOpen) this.showScopes(false, cx);
+    else if (this.help) this.showHelp(false, cx);
     else this.close();
+  }
+
+  showHelp(on, cx) {
+    this.help = on;
+    this.input.focus();
+    cx.notify();
   }
 
   open(s) {
@@ -248,13 +269,6 @@ export default class History extends View {
   hide(s) {
     if (!s) return;
     setShared(HIDDEN, [...(shared(HIDDEN) ?? []).filter((id) => id !== s.id), s.id].slice(-KEEP_HIDDEN));
-  }
-
-  iconButton(id, icon, tip, action) {
-    const t = theme();
-    return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(6)
-      .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .role("button").accessibility_label(tip).tooltip(tip).on_click(action).child(icon);
   }
 
   // The scope button in the filter bar, and its list of every scope.
@@ -287,11 +301,6 @@ export default class History extends View {
         .when(o.key === this.scope, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.accent)))
         .child(div().flex_none().min_w(20).text_right().text_size(11).text_color(t.dim).child(String(o.count)))));
     return Popup.new("history-scope-popup", trigger).anchor("top_right").when(this.scopesOpen, (el) => el.content(list));
-  }
-
-  kbd(text, t) {
-    return h_flex().flex_none().px(5).h(18).min_w(18).items_center().justify_center().rounded(4)
-      .bg(alpha(t.foreground, 0.07)).text_size(10.5).text_color(t.dim).child(text);
   }
 
   rowView(s, selected, t) {
@@ -338,18 +347,13 @@ export default class History extends View {
       if (i === this.at) this.atItem = items.length;
       items.push(this.rowView(s, i === this.at, t));
     });
-    const refreshIcon = svg("mods/usage/refresh.svg").size(15);
-    const empty = this.error
-      ? div().text_color(t.blocked).child(this.error)
-      : !this.sessions
-        ? h_flex().gap(8).items_center().text_color(t.muted).child(svg(ICON("spinner")).size(14).spin(900)).child("Reading sessions…")
-        : !this.sessions.length
-          ? div().text_color(t.dim).child("No sessions yet.")
+    const scope = this.scopes().find((o) => o.key === this.scope)?.title ?? "this folder";
+    const none = this.error && !this.sessions ? empty(t, this.error, ICON("x"), { error: true })
+      : !this.sessions ? loading(t, "Reading sessions…")
+        : !this.sessions.length ? empty(t, "No sessions yet.", ICON("clock"))
           : this.scope && this.scope !== "all" && !this.filter.trim()
-            ? v_flex().items_center().gap(6).text_color(t.dim)
-              .child(`No session in ${this.scopes().find((o) => o.key === this.scope)?.title ?? "this folder"}.`)
-              .child(h_flex().gap(6).items_center().child(this.kbd("Tab", t)).child("widen the scope"))
-            : div().text_color(t.dim).child("No session matches.");
+            ? empty(t, h_flex().gap(6).items_center().child(`No session in ${scope}.`).child(kbd(t, "Tab")).child("widens the scope"), ICON("folder"))
+            : empty(t, "No session matches.", ICON("search"));
     // Only the arrows bring the selection into view, so the wheel can scroll freely.
     if (this.reveal) this.scroll.scroll_to_item(this.atItem);
     this.reveal = false;
@@ -384,29 +388,25 @@ export default class History extends View {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_none().size(34).rounded(9).bg(alpha(t.accent, 0.16)).flex().items_center().justify_center()
-          .child(svg(ICON("clock")).size(17).text_color(t.accent)))
-        .child(v_flex().flex_1().min_w(0).gap(1)
-          .child(div().text_size(14.5).font_semibold().child("History"))
-          .child(div().text_size(12).text_color(t.muted).truncate().child("Recent agent sessions on this computer")))
-        .child(this.iconButton("history-refresh", this.loading ? refreshIcon.spin(900) : refreshIcon, "Read again (Ctrl+R)", (_e, cx) => this.refresh(cx)))
-        .child(this.iconButton("history-close", div().text_size(11).text_color(t.dim).child("Esc"), "Close (Esc)", () => this.close())))
-      .child(v_flex().flex_1().min_h(0).px(20).pt(16).gap(10)
-        .child(h_flex().flex_none().h(34).pl(10).pr(3).gap(8).items_center().rounded(8).border(1).border_color(t.accent).bg(t.background)
-          .child(svg(ICON("search")).size(14).text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h(30).text_color(t.foreground))
-          .child(this.scopeView(t)))
-        .child(rows.length
-          ? v_flex().id("history-list").flex_1().min_h(0).pb(12).overflow_y_scrollbar().track_scroll(this.scroll)
-            .role("list_box").accessibility_label("Agent sessions").children(items)
-          : v_flex().flex_1().items_center().justify_center().text_size(12.5).child(empty)))
-      .child(h_flex().flex_none().h(40).px(20).gap(14).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim)
-        .child(h_flex().gap(6).items_center().child(this.kbd("↑↓ Ctrl J/K", t)).child("select"))
-        .child(h_flex().gap(6).items_center().child(this.kbd("↵", t)).child("open"))
-        .child(h_flex().gap(6).items_center().child(this.kbd("Tab", t)).child("scope"))
-        .child(h_flex().gap(6).items_center().child(this.kbd("Ctrl D", t)).child("hide"))
-        .child(div().flex_1())
-        .when(Boolean(this.error) && rows.length > 0, (el) => el.child(div().truncate().text_color(t.blocked).child(this.error))));
+      .on_action("history_help", (_e, cx) => this.showHelp(!this.help, cx))
+      .child(header(t, { id: "history", icon: ICON("clock"), title: this.help ? "Keys" : "History",
+        subtitle: "Recent agent sessions on this computer", close: () => this.close(),
+        actions: [iconButton(t, "history-refresh", refreshIcon(this.loading), "Read again (Ctrl+R)", (_e, cx) => this.refresh(cx))] }))
+      .child(this.help
+        ? v_flex().flex_1().min_h(0).px(20).py(16).child(keyList(t, "history-keys", HELP, this.scopesOpen ? "scope" : "list"))
+        : v_flex().flex_1().min_h(0).px(20).pt(16).gap(10)
+          .child(search(t, Input.new(this.input).flex_1().h(30).text_color(t.foreground), { on: this.searching, trailing: this.scopeView(t) }))
+          .child(rows.length
+            ? v_flex().id("history-list").flex_1().min_h(0).pb(12).overflow_y_scrollbar().track_scroll(this.scroll)
+              .role("list_box").accessibility_label("Agent sessions").children(items)
+            : none))
+      .child(footer(t, { id: "history",
+        status: this.error || (this.loading && this.sessions ? "Reading sessions…" : this.sessions ? `${rows.length} ${rows.length === 1 ? "session" : "sessions"}` : ""),
+        busy: this.loading, error: Boolean(this.error),
+        actions: this.help || !rows.length ? [] : [
+          button(t, "history-hide", "Hide", () => this.hide(rows[this.at]), { key: "Ctrl D" }),
+          button(t, "history-open", "Open", () => this.open(rows[this.at]), { kind: "primary", key: "↵" }),
+        ],
+        help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx), key: "Ctrl /" } }));
   }
 }

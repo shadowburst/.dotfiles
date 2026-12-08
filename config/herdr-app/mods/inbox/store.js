@@ -6,7 +6,7 @@ import { shared, setShared } from "herdr";
 export const KEY = {
   settings: "t3.settings", pins: "t3.pins", notice: "t3.notice", focus: "t3.focus", agentOrder: "t3.agentOrder", panels: "t3.panels",
   home: "t3-tabs.home", undo: "t3-tabs.undo", unsettled: "t3-tabs.unsettled", compact: "t3-tabs.compact", recent: "t3-tabs.recent",
-  inboxRows: "t3-inbox.rows", agentsRows: "t3-agents.rows", actions: "t3-actions.actions", menuChain: "t3-menu.chain",
+  inboxRows: "inbox.rows", agentsRows: "t3-agents.rows", actions: "t3-actions.actions", menuChain: "t3-menu.chain",
 };
 
 // Each page keeps its own line mode; copies of this module run in each mod's localStorage.
@@ -27,7 +27,7 @@ export function migratePagePrefs() {
 /** @type {[string, string, boolean][]} */
 const RENAMED = [
   ["agents.pins", KEY.pins, true], ["t3-home.space", KEY.home, true], ["t3-actions", KEY.actions, true], ["bar.compact", KEY.compact, true],
-  ["t3-inbox.notice", KEY.notice, false], ["t3-inbox.undo", KEY.undo, false], ["t3-inbox.unsettled", KEY.unsettled, false],
+  ["t3-inbox.rows", KEY.inboxRows, true], ["t3-inbox.notice", KEY.notice, false], ["t3-inbox.undo", KEY.undo, false], ["t3-inbox.unsettled", KEY.unsettled, false],
   ["t3-agent-order", KEY.agentOrder, false], ["t3-focus", KEY.focus, false],
   ["t3-picker.back", KEY.recent, false],
 ];
@@ -36,7 +36,7 @@ const RENAMED = [
 const empty = (v) => v == null || (typeof v === "object" && Object.keys(v).length === 0);
 
 // Moves what's under an old name to its new one, once: the new name's value wins if it holds something. Each mod that can run alone
-// (t3-tabs, t3-inbox, t3-actions) calls it in init, before anything is written.
+// (t3-tabs, inbox, t3-actions) calls it in init, before anything is written.
 export function migrate() {
   for (const [old, now, keep] of RENAMED) {
     const value = shared(old);

@@ -2,23 +2,22 @@
 // The copy with props.poll floats over the window and draws nothing: it starts the runs
 // that are due and notifies when they end. So the schedule needs the Herdr window, but
 // a started run lives in herdr-core until it ends (runner.py).
-// Keys: h/l switch lists; j/k select; g/G go to the ends; Enter opens the agent.
-// Esc closes the dropdown, form, or window; q closes the desk.
+// Keys: h/l switch lists; j/k select; g/G go to the ends; Enter opens the agent; n adds one.
+// Esc closes the dropdown, form, key list or window; q closes the desk; ? (Ctrl+/ in the form) lists every key.
 
 import { View, div, svg } from "gpui-kit";
-import { Button, ScrollHandle, Switch, TextView, h_flex, v_flex } from "gpui-base";
+import { ScrollHandle, Switch, TextView, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, nextCommand, notify, openOverlay, playSound, props, run, setShared, settings, shared, terminals, theme } from "herdr";
 import { describe, matches, parse, upcoming, when } from "./cron.js";
 import { HARNESSES, agentSignature, agentStatus, agentTerminal, agentTerminals, busyAgent, changeAutomations, confirmSession, deleteAutomation, liveRuns, loadAutomations, loadOutput, loadRuns, markSeen, removeTerminal, runKey, sessionTerminal, start, stop, terminalKey, tilde } from "./data.js";
 import { Form, harnessIcon } from "./form.js";
+import { ICON, STATES, button, card, empty, footer, header, keyList, loading } from "./ui.js";
 
-const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const OWN = "mods/automations/timer.svg";
 const FAILED = ["failed", "timeout", "interrupted"];
 const bad = (r) => (r.agent ? ["blocked", "error"].includes(r.agent) : FAILED.includes(r.state));
 const sound = (name) => { if (settings().sounds?.enabled !== false) playSound(name); };
 const message = (error) => String(error?.message ?? error);
-const alpha = (color) => /^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}29` : color;
 let desk; // Only the open window, not the floating scheduler.
 
 function duration(ms) {
@@ -29,12 +28,30 @@ function duration(ms) {
 }
 
 // An agent's words, as in Spaces.
-const AGENT_STATES = { blocked: "Needs input", working: "Working", done: "Finished", idle: "Idle", error: "Error", starting: "Starting" };
+const AGENT_STATES = { ...STATES, error: "Error", starting: "Starting" };
+const HELP = [
+  { id: "desk", title: "Automations", rows: [
+    ["h l ← →", "Move between the automations and the run history"],
+    ["j k ↓ ↑", "Select the next or previous one"],
+    ["g G", "Select the first or last one"],
+    ["↵", "Open the agent session of the run"],
+    ["n", "New automation"],
+    ["?", "Show or hide every key"],
+    ["q Esc", "Close"],
+  ] },
+  { id: "form", title: "Form", rows: [
+    ["Tab ⇧Tab", "Next or previous field"],
+    ["↵ ↓ ↑", "Open a choice, then pick in it"],
+    ["Ctrl-↵", "Save"],
+    ["Ctrl-/", "Show or hide every key"],
+    ["Esc", "Close the choice, else cancel"],
+  ] },
+];
 
 function stateText(r) {
   if (AGENT_STATES[r.agent]) return AGENT_STATES[r.agent];
   return {
-    running: "Running…", done: r.kind === "prompt" ? "Finished" : "Succeeded", stopped: "Stopped", timeout: "Time limit reached", interrupted: "Interrupted",
+    running: "Running…", done: r.kind === "prompt" ? "Done" : "Succeeded", stopped: "Stopped", timeout: "Time limit reached", interrupted: "Interrupted",
     skipped: "Skipped: a run was active", failed: r.exit_code ? `Failed (exit ${r.exit_code})` : "Failed",
   }[r.state] ?? r.state;
 }
@@ -65,7 +82,8 @@ export default class Automations extends View {
     this.runs = {};
     this.error = "";
     this.form = new Form(cx);
-    cx.bind_keys([["tab", "auto_tab"], ["shift-tab", "auto_shift_tab"], ["escape", "auto_escape"], ["ctrl-enter", "auto_save"]]
+    this.help = false; // the key list shows in place of the page
+    cx.bind_keys([["tab", "auto_tab"], ["shift-tab", "auto_shift_tab"], ["escape", "auto_escape"], ["ctrl-enter", "auto_save"], ["ctrl-/", "auto_help"]]
       .flatMap(([keystroke, action]) => ["Automations", "Automations > Input"].map((context) => ({ keystroke, action, context })))
       .concat(["up", "down", "enter"].map((keystroke) => ({ keystroke, action: `auto_${keystroke}`, context: "AutoChoice > Input" })))
       // In a dropdown's text field, Ctrl-j/n and Ctrl-k/p move the list as ↓ and ↑ do.
@@ -317,7 +335,10 @@ export default class Automations extends View {
         this.sessionOverlay = openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.8, layout: {
           type: "column", background: "popover", children: [
             { type: "block", size: { px: 60 }, content: { mod: "automations", props: { part: "session", terminal, title: a.name, harness: HARNESSES[r.harness] } } },
-            { type: "block", padding: [12, 16], background: "background", content: { terminal } },
+            // As Shells: the terminal in a card.
+            { type: "row", padding: [16, 20], children: [
+              { type: "block", radius: 10, border: { width: 1, color: "border" }, background: "background", padding: [6, 10], content: { terminal } },
+            ] },
           ],
         } });
       } catch (error) {
@@ -358,6 +379,10 @@ export default class Automations extends View {
       this.column = ["h", "left"].includes(key) ? "list" : "history";
       cx.stop_propagation();
       return cx.notify();
+    }
+    if (key === "?") {
+      cx.stop_propagation();
+      return this.showHelp(!this.help, cx);
     }
     if (["enter", "n", "q"].includes(key)) {
       cx.stop_propagation();
@@ -466,21 +491,21 @@ export default class Automations extends View {
     });
   }
 
+  showHelp(on, cx) {
+    this.help = on;
+    cx.notify();
+  }
+
   escape(cx) {
+    if (this.help) return this.showHelp(false, cx);
     if (this.page === "form") { if (!this.form.escape(cx)) this.closeForm(cx); }
     else if (this.overlay) closeOverlay(this.overlay);
   }
 
   // ---- the desk: view ------------------------------------------------------------------
 
-  // Match the Git and Shells window buttons.
-  button(t, id, text, click, { kind = "", disabled = false } = {}) {
-    const [bg, fg, border] = { primary: [t.solid, t.solid_foreground, t.solid], danger: [t.blocked, t.background, t.blocked] }[kind] ?? [t.raised, t.foreground, t.border];
-    return Button.new(id).h(32).px(12).flex().flex_none().items_center().rounded(8).border(1).border_color(border)
-      .bg(bg).text_size(12.5).font_medium().text_color(fg).disabled(disabled)
-      .when(disabled, (el) => el.opacity(0.45))
-      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => click(cx)))
-      .child(text);
+  button(t, id, text, click, options) {
+    return button(t, id, text, click, options);
   }
 
   toggle(t, automation) {
@@ -525,18 +550,10 @@ export default class Automations extends View {
 
   header(t) {
     const form = this.page === "form";
-    const title = form ? (this.form.automation ? "Edit automation" : "New automation") : "Automations";
-    return h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
-      .child(div().size(34).flex_none().rounded(9).bg(alpha(t.accent)).flex().items_center().justify_center()
-        .child(svg(OWN).size(17).text_color(t.accent)))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().font_semibold().text_size(14.5).child(title))
-        .child(div().truncate().text_size(12).text_color(t.muted).child("Schedules and run history")))
-      .when(!form, (el) => el.child(this.button(t, "auto-new", "New automation", (cx) => this.openForm(null, cx), { kind: "primary" })))
-      .child(Button.new("auto-escape").size(28).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-        .text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .accessibility_label(form ? "Back (Esc)" : "Close (Esc)").tooltip(form ? "Back (Esc)" : "Close (Esc)")
-        .on_click((_e, cx) => this.escape(cx)).child("Esc"));
+    const title = this.help ? "Keys" : form ? (this.form.automation ? "Edit automation" : "New automation") : "Automations";
+    return header(t, { id: "auto", icon: OWN, title, subtitle: "Schedules and run history", close: (cx) => this.escape(cx),
+      closeTip: this.help || form ? "Back (Esc)" : "Close (Esc)",
+      actions: form || this.help ? [] : [this.button(t, "auto-new", "New automation", (cx) => this.openForm(null, cx), { kind: "primary", key: "n" })] });
   }
 
   automationRow(a, t) {
@@ -558,11 +575,6 @@ export default class Automations extends View {
           .child(div().truncate().child([status ? stateText(status) : "No runs", status !== latest ? "older run" : "", a.cron && !a.active ? "Paused" : ""].filter(Boolean).join(" · ")))));
   }
 
-  empty(t, title, icon = OWN) {
-    return v_flex().flex_1().items_center().justify_center().gap(10).text_color(t.muted)
-      .child(svg(icon).size(40).text_color(t.dim)).child(div().text_size(12).child(title));
-  }
-
   columnTitle(t, title, column) {
     return div().flex_none().px(9).pb(8).text_size(11).font_semibold()
       .text_color(this.column === column ? t.foreground : t.dim).child(title);
@@ -571,8 +583,8 @@ export default class Automations extends View {
   history(t, current, wide) {
     const runs = this.results(this.id);
     const latest = runs.find((r) => r.state !== "skipped")?.id;
-    return v_flex().flex_none().p(12)
-      .when(wide, (el) => el.w(232).h_full().bg(t.chrome).border_l(1).border_color(t.border))
+    return v_flex().flex_none()
+      .when(wide, (el) => el.w(232).h_full())
       .child(this.columnTitle(t, "Run history", "history"))
       .when(!runs.length, (el) => el.child(div().px(9).text_size(12).text_color(t.dim).child("No runs yet.")))
       .child(v_flex().id("auto-history").gap(3).role("list_box").accessibility_label("Run history")
@@ -593,7 +605,7 @@ export default class Automations extends View {
   }
 
   runOutput(t, automation, r) {
-    if (!r) return this.empty(t, "No runs yet.");
+    if (!r) return empty(t, "No runs yet.", OWN);
     const prompt = r.kind === "prompt", output = this.output;
     const markdown = prompt && output?.answer;
     const details = [when(new Date(r.started)), r.finished ? duration(r.finished - r.started) : "", r.trigger === "manual" ? "Manual" : "Schedule",
@@ -608,8 +620,8 @@ export default class Automations extends View {
           .child(div().text_size(12).font_medium().text_color(bad(r) ? t.blocked : t.foreground).child(stateText(r))))
         .child(div().text_size(12).text_color(t.muted).child(details)))
       .children([r.ask, r.error, this.outputError].filter(Boolean).map((text) => div().text_size(12).text_color(t.blocked).child(text)))
-      .child(v_flex().rounded(8).border(1).border_color(t.border).bg(t.surface)
-        .child(h_flex().flex_wrap().items_center().gap(6).p(8).border_b(1).border_color(t.border)
+      .child(card(t)
+        .child(h_flex().flex_wrap().items_center().gap(6).p(8).min_h(44).border_b(1).border_color(t.border)
           .child(div().px(5).text_size(12).font_medium().text_color(t.muted).child(prompt ? "Answer" : "Output"))
           .when(Boolean(this.sessionNotice), (el) => el.child(div().text_size(12).text_color(t.muted).child(this.sessionNotice)))
           .child(div().flex_1())
@@ -617,23 +629,23 @@ export default class Automations extends View {
             (cx) => this.openSession(cx, true), { kind: blocked ? "" : "primary", disabled: Boolean(this.sessionAction || blocked) })
             .tooltip(blocked ? "Open the session to interact with this agent." : "Send “confirm” as a chat message"))
             .child(this.button(t, "run-open", this.sessionAction === "open" ? "Opening session…" : r.agent === "blocked" ? "Answer in agent" : "Open agent session",
-              (cx) => this.openSession(cx), { kind: r.agent === "blocked" ? "primary" : "", disabled: Boolean(this.sessionAction) }))))
+              (cx) => this.openSession(cx), { kind: r.agent === "blocked" ? "primary" : "", key: "↵", disabled: Boolean(this.sessionAction) }))))
         .child(div().id(`run-output-${runKey(automation.id, r.id)}`).p(14)
           .when(Boolean(markdown), (el) => el.text_size(13).child(TextView.markdown(`answer-${r.id}`, text).selectable()))
           .when(!markdown, (el) => el.text_size(11.5).font_family(settings().font_family ?? "JetBrains Mono").child(text))));
   }
 
   deskView(t) {
-    if (!this.list) return this.empty(t, "Reading automations…", ICON("spinner"));
+    if (!this.list) return loading(t, "Reading automations…");
     const a = this.automation();
-    if (!a) return this.empty(t, this.error ? "Could not read the automations." : "No automations yet.");
+    if (!a) return empty(t, this.error ? "Could not read the automations." : "No automations yet.", OWN, { error: Boolean(this.error) });
     const current = this.result(), wide = this.width >= 880;
-    return h_flex().flex_1().min_h(0).items_stretch()
-      .child(v_flex().flex_none().w(wide ? 244 : 170).p(12).bg(t.chrome).border_r(1).border_color(t.border)
+    return h_flex().flex_1().min_h(0).items_stretch().px(20).py(16).gap(16)
+      .child(v_flex().flex_none().w(wide ? 244 : 170)
         .child(this.columnTitle(t, "Automations", "list"))
         .child(v_flex().id("auto-list").flex_1().min_h(0).gap(3).overflow_y_scrollbar().track_scroll(this.listScroll)
           .role("list_box").accessibility_label("Automations").children(this.list.map((item) => this.automationRow(item, t)))))
-      .child(v_flex().id(`auto-reader-${a.id}-${current?.id ?? "empty"}`).flex_1().min_w(0).min_h(0).overflow_y_scrollbar().px(wide ? 24 : 14).py(20)
+      .child(v_flex().id(`auto-reader-${a.id}-${current?.id ?? "empty"}`).flex_1().min_w(0).min_h(0).overflow_y_scrollbar().px(wide ? 8 : 0)
         .child(v_flex().w_full().max_w(860).mx_auto().gap(15)
           .child(h_flex().flex_wrap().gap(8).items_center()
             .child(div().flex_1().min_w(0).text_size(22).font_semibold().child(a.name))
@@ -652,14 +664,20 @@ export default class Automations extends View {
   formFooter(t) {
     const old = this.form.automation;
     const running = old && this.active(old.id);
-    return v_flex().flex_none().px(20).py(10).gap(8).border_t(1).border_color(t.border)
-      .when(Boolean(this.form.error), (el) => el.child(div().text_size(11).text_color(t.blocked).child(this.form.error)))
-      .child(h_flex().gap(6)
-        .when(Boolean(old), (el) => el.child(this.button(t, "auto-delete", this.form.deleting ? "Delete permanently" : "Delete", (cx) => this.remove(cx),
-          { kind: this.form.deleting ? "danger" : "", disabled: running })))
-        .child(div().flex_1())
-        .child(this.button(t, "auto-cancel", "Cancel", (cx) => this.closeForm(cx)))
-        .child(this.button(t, "auto-save", "Save", (cx) => this.save(cx), { kind: "primary", disabled: this.saving })));
+    return footer(t, { id: "auto", status: this.form.error || this.error, error: Boolean(this.form.error || this.error),
+      actions: this.help ? [] : [
+        ...(old ? [this.button(t, "auto-delete", this.form.deleting ? "Delete permanently" : "Delete", (cx) => this.remove(cx),
+          { kind: this.form.deleting ? "danger" : "", disabled: running })] : []),
+        div().w(12),
+        this.button(t, "auto-cancel", "Cancel", (cx) => this.closeForm(cx), { key: "Esc" }),
+        this.button(t, "auto-save", "Save", (cx) => this.save(cx), { kind: "primary", key: "Ctrl ↵", disabled: this.saving }),
+      ],
+      help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx), key: "Ctrl /" } });
+  }
+
+  deskFooter(t) {
+    return footer(t, { id: "auto", status: this.error, error: Boolean(this.error),
+      help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx) } });
   }
 
   sessionHeader(t, cx) {
@@ -669,20 +687,15 @@ export default class Automations extends View {
       cx.timer.after(50, () => run("pane.focus", { terminal }));
     }
     const back = () => closeOverlay(overlay);
-    return h_flex().id("auto-session").track_focus(this.handle).size_full().px(20).gap(12).items_center().bg(t.popover)
-      .border_b(1).border_color(t.border)
+    return header(t, { id: "auto-session", icon: ICON("terminal"), title, subtitle: harness ? `Agent session · ${harness}` : "Agent session",
+      close: back, closeTip: "Back to the result (Esc)" })
+      .id("auto-session").track_focus(this.handle).size_full().bg(t.popover)
       .on_key_down((e, cx) => {
         if (!this.handle.is_focused() || !["escape", "q"].includes(e.keystroke)) return;
         cx.stop_propagation();
         back();
       })
-      .on_mouse_down("left", () => this.handle.focus())
-      .child(div().size(34).flex_none().rounded(9).bg(alpha(t.accent)).flex().items_center().justify_center()
-        .child(svg(ICON("terminal")).size(17).text_color(t.accent)))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().font_semibold().text_size(14.5).child(title))
-        .child(div().truncate().text_size(12).text_color(t.muted).child(harness ? `Agent session · ${harness}` : "Agent session")))
-      .child(this.button(t, "auto-session-back", "Back to result", back));
+      .on_mouse_down("left", () => this.handle.focus());
   }
 
   render(cx) {
@@ -701,16 +714,18 @@ export default class Automations extends View {
       .on_action("auto_tab", (_e, cx) => { if (this.page === "form") this.form.tab(1, cx); })
       .on_action("auto_shift_tab", (_e, cx) => { if (this.page === "form") this.form.tab(-1, cx); })
       .on_action("auto_escape", (_e, cx) => this.escape(cx))
+      .on_action("auto_help", (_e, cx) => this.showHelp(!this.help, cx))
       .on_action("auto_save", (_e, cx) => this.save(cx))
       .on_action("auto_up", (_e, cx) => this.form.key("up", cx))
       .on_action("auto_down", (_e, cx) => this.form.key("down", cx))
       .on_action("auto_enter", (_e, cx) => this.form.key("enter", cx))
       .child(this.header(t))
-      .when(Boolean(this.error), (el) => el.child(div().flex_none().px(20).py(8).text_size(12).text_color(t.blocked).child(this.error)))
-      .child(form
-        ? v_flex().id("auto-form").flex_1().min_h(0).overflow_y_scrollbar().p(20)
-          .child(v_flex().w_full().max_w(740).mx_auto().child(this.form.view(t)))
-        : this.deskView(t))
-      .when(form, (el) => el.child(this.formFooter(t)));
+      .child(this.help
+        ? v_flex().flex_1().min_h(0).px(20).py(16).child(keyList(t, "auto-keys", HELP, form ? "form" : "desk"))
+        : form
+          ? v_flex().id("auto-form").flex_1().min_h(0).overflow_y_scrollbar().p(20)
+            .child(v_flex().w_full().max_w(740).mx_auto().child(this.form.view(t)))
+          : this.deskView(t))
+      .child(form ? this.formFooter(t) : this.deskFooter(t));
   }
 }

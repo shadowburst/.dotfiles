@@ -85,7 +85,7 @@ export function inboxActions(view, model) {
       // A dialog covers the card, and nothing reports leaving it until the pointer moves.
       view.napMenu = view.hovered = view.hot = null;
       detailsFor(view, null, cx);
-      openOverlay({ mod: "t3-inbox", kind: "dialog", frame: "none", width: 384, props: { customSnooze: a.address } });
+      openOverlay({ mod: "inbox", kind: "dialog", width: 440, props: { customSnooze: a.address } });
       return;
     }
     const at = p.hours ? Date.now() + p.hours * 3600000 : p.at;

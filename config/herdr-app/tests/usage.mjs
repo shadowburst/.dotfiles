@@ -24,7 +24,7 @@ for (const [section, bindings] of Object.entries(keys)) {
   if (section !== "global" && bindings["alt-u"]) assert.equal(bindings["alt-u"], "mod.open:usage");
 }
 const manifest = JSON.parse(await readFile(new URL("../mods/usage/mod.json", import.meta.url), "utf8"));
-assert.deepEqual(manifest.overlay, { kind: "dialog", width: 0.8, height: 0.85 });
+assert.deepEqual(manifest.overlay, { kind: "dialog", width: 0.9, height: 0.8 });
 
 const context = vm.createContext({ console });
 const module = (values) => new vm.SyntheticModule(Object.keys(values), function () {
@@ -74,9 +74,11 @@ const herdr = module({
 const sources = new vm.SourceTextModule(await readFile(new URL("../mods/usage/sources.js", import.meta.url), "utf8"), { context });
 await sources.link(() => herdr);
 const kit = module({ View: class {}, div: element, image: element, svg(path) { icons.push(path); return element(); } });
-const base = module({ h_flex: element, v_flex: element });
+const base = module({ h_flex: element, v_flex: element, Button: { new: (id) => element().id(id) } });
+const ui = new vm.SourceTextModule(await readFile(new URL("../mods/usage/ui.js", import.meta.url), "utf8"), { context });
+await ui.link((name) => ({ "gpui-kit": kit, "gpui-base": base })[name]);
 const main = new vm.SourceTextModule(await readFile(new URL("../mods/usage/main.js", import.meta.url), "utf8"), { context });
-await main.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./sources.js": sources })[name]);
+await main.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./sources.js": sources, "./ui.js": ui })[name]);
 await main.evaluate();
 const view = new main.namespace.default();
 const bindings = [];

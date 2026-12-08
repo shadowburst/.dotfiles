@@ -56,7 +56,8 @@ const FOLDED = {
 // The fold toggle cycles: all worktrees, only those with agents, none.
 const FOLD_NEXT = { expanded: "agents", agents: "collapsed", collapsed: "expanded" };
 
-const STATES = { blocked: "Needs input", done: "Finished", working: "Working", idle: "Idle", unknown: "Unknown" };
+// The same words as the dialogs (ui.js STATES).
+const STATES = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle", unknown: "Unknown" };
 
 export function activity(list) {
   const counts = {};
@@ -611,8 +612,8 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .gap(4)
-      .when(w.active, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+      .when(w.active, (el) => el.bg(t.selected))
+      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
       .child(div().text_color(tone(t, w.status)).child(glyph(w.status)));

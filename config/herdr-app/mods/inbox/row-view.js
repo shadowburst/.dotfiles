@@ -13,7 +13,7 @@ import { SLIM } from "./list-view.js";
 import { openMenu } from "./menu.js";
 
 // The settle key: the layout's tab bar holds it; a standalone Inbox, its own command.
-const settleKey = () => keyOf("t3-tabs.settle") ? "t3-tabs.settle" : "t3-inbox.settle";
+const settleKey = () => keyOf("t3-tabs.settle") ? "t3-tabs.settle" : "inbox.settle";
 
 // As T3's sidebar times: no "ago", nothing past days.
 function ago(ms, now) {
@@ -74,8 +74,8 @@ export function inboxRowView(view, t, model, actions, drag) {
     return Popup.new(`details-${a.address}`, div()).absolute().top(-1).right(-1).size(1)
       .when(up && !view.napMenu && !dragging && !view.sweep?.moved, (pop) => pop.content(detailsCard(view, t, a.address, title(a), [
         a.space_name && detailsLine(t, avatar(a.space, a.space_name, 12), a.space_name),
-        machine && detailsLine(t, svg("mods/t3-inbox/icons/server.svg").size(12).flex_none().text_color(t.muted), machine),
-        branch && detailsLine(t, svg("mods/t3-inbox/icons/git-branch.svg").size(12).flex_none().text_color(t.muted), branch),
+        machine && detailsLine(t, svg("mods/inbox/icons/server.svg").size(12).flex_none().text_color(t.muted), machine),
+        branch && detailsLine(t, svg("mods/inbox/icons/git-branch.svg").size(12).flex_none().text_color(t.muted), branch),
         pic && detailsLine(t, div().flex_none().opacity(0.6).child(pic), a.program.name),
       ], { hide: Boolean(view.hot) || view.detailsHold === a.address }).ml(4)));
   };
@@ -97,7 +97,7 @@ export function inboxRowView(view, t, model, actions, drag) {
     const leads = on || ghost || st === "blocked" || st === "done" || woke(a);
     const marks = machine || pic ? h_flex().gap(4).flex_none().items_center()
       .when(Boolean(machine), (el) => el.child(div().when(!ghost, (m) => m.id(`machine-${a.address}`).accessibility_label(`On ${machine}`))
-        .flex_none().child(svg("mods/t3-inbox/icons/server.svg").size(14).text_color(t.dim))))
+        .flex_none().child(svg("mods/inbox/icons/server.svg").size(14).text_color(t.dim))))
       .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(0.6).child(pic))) : null;
     // Hovered, the corner offers Settle, but only for what's finished: a working or stuck tree stays in sight.
     const offer = over && !busy(a);
@@ -120,7 +120,7 @@ export function inboxRowView(view, t, model, actions, drag) {
         wake(a, cx);
         cx.notify();
       })
-      .child(svg("mods/t3-inbox/icons/alarm-clock.svg").size(16).flex_none().text_color(t.blocked)).child("Woke"), 4), { delay });
+      .child(svg("mods/inbox/icons/alarm-clock.svg").size(16).flex_none().text_color(t.blocked)).child("Woke"), 4), { delay });
     const acting = offer || napOffer, quiet = acting && (menu || !woke(a));
     // Lifted, or marked by a sweep, the corner says what letting go will do instead.
     // The state or the time, faded out on hover where Settle fades in over it, as T3's corner.
@@ -131,7 +131,7 @@ export function inboxRowView(view, t, model, actions, drag) {
           ? pill(t.blocked, div().size(16).flex_none().rounded(4).bg(t.blocked + "26").text_size(11).font_bold().flex().items_center().justify_center().child("!"), "Needs you")
           : wokeMark
             || (st === "done"
-              ? pill(t.ansi2, svg("mods/t3-inbox/icons/circle-check.svg").size(16).flex_none().text_color(t.ansi2), "Done")
+              ? pill(t.ansi2, svg("mods/inbox/icons/circle-check.svg").size(16).flex_none().text_color(t.ansi2), "Done")
               : div().id(`state-${a.address}`).flex_none().child(since(a) > 0 ? ago(since(a), now) : ""));
     // Still at work when it wakes, it says both, as T3's row; hovered, Woke stays and Working makes way.
     const status = running(a) && wokeMark ? h_flex().gap(4).flex_none().items_center().when(!acting, (el) => el.child(word)).child(wokeMark) : word;
@@ -156,11 +156,11 @@ export function inboxRowView(view, t, model, actions, drag) {
           settle([a], cx);
           cx.notify();
         }))
-        .child(svg("mods/t3-inbox/icons/check.svg").size(14).flex_none().text_color(lit(id, t.muted)))
+        .child(svg("mods/inbox/icons/check.svg").size(14).flex_none().text_color(lit(id, t.muted)))
         .child("Settle")
         .when(offer, (el) => stop(view, t, id, el, 6)), { action: on ? settleKey() : undefined, delay }))));
-    // T3's card row: 10 and 8 in, rounded-md, its lines 20, 20 and 16 tall, 4 and 2 apart: 78 with all three.
-    const base = v_flex().id(`${ghost ? "ghost-" : ""}card-${a.address}`).px(10).py(8).flex_none().rounded(6)
+    // A card: 10 and 8 in, rounded as the other mods' rows, its lines 20, 20 and 16 tall, 4 and 2 apart: 78 with all three.
+    const base = v_flex().id(`${ghost ? "ghost-" : ""}card-${a.address}`).px(10).py(8).flex_none().rounded(8)
       // A working row recedes until it's hovered or in view, as T3's.
       .when(!ghost, (el) => el.opacity(running(a) && !woke(a) && !on && !over ? 0.7 : 1).transition("opacity", MOTION));
     return (ghost ? base : row(base, a, details).role("button").accessibility_label(title(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a))
@@ -170,11 +170,11 @@ export function inboxRowView(view, t, model, actions, drag) {
       .child(h_flex().h(20).gap(6).items_center().text_size(12).text_color(t.dim)
         .child(avatar(a.space, a.space_name, 16))
         // Lifted, a pin keeps its glyph only while it stays among the pins.
-        .when(pins.includes(a.address) && (!ghost || plan?.section === "pinned" || !plan), (el) => el.child(svg("mods/t3-inbox/icons/pin.svg").size(12).flex_none().text_color(t.dim)))
+        .when(pins.includes(a.address) && (!ghost || plan?.section === "pinned" || !plan), (el) => el.child(svg("mods/inbox/icons/pin.svg").size(12).flex_none().text_color(t.dim)))
         .child(div().flex_1().min_w(0).truncate().child(a.space_name ?? ""))
         .child(corner))
       .child(h_flex().h(20).mt(4).gap(6).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(14).when(leads, (el) => el.font_medium())
+        .child(div().flex_1().min_w(0).truncate().text_size(13).when(leads, (el) => el.font_medium())
           .text_color(leads || over || swept(a) ? t.foreground : t.muted).child(title(a)))
         // Marks go on the third line when there is one, as in T3, so the title keeps its whole line.
         .when(Boolean(marks) && !meta, (el) => el.child(marks)))
@@ -182,7 +182,7 @@ export function inboxRowView(view, t, model, actions, drag) {
         // T3's MiddleTruncate: a branch's start and end tell it apart.
         .child(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_middle().child(meta))
         .when(Boolean(marks), (m) => m.child(marks))))
-      .when(!ghost, (el) => stop(view, t, `card-${a.address}`, el));
+      .when(!ghost, (el) => stop(view, t, `card-${a.address}`, el, 8));
   };
 
   // A settled or snoozed row: one dim line; viewing it leaves it so. Hovered it brightens and its time becomes a
@@ -204,12 +204,12 @@ export function inboxRowView(view, t, model, actions, drag) {
         if (napping) wake(a, cx); else unsettle(a, cx);
         cx.notify();
       }))
-      .child(svg(`mods/t3-inbox/icons/${napping ? "alarm-clock-off" : "undo"}.svg`).size(napping ? 12 : 14).mb(1).flex_none().text_color(lit(undoId, t.muted)))
+      .child(svg(`mods/inbox/icons/${napping ? "alarm-clock-off" : "undo"}.svg`).size(napping ? 12 : 14).mb(1).flex_none().text_color(lit(undoId, t.muted)))
       .when(over, (el) => stop(view, t, undoId, el, 6));
     const time = napping
-      ? h_flex().gap(4).items_center().text_color(t.accent).child(svg("mods/t3-inbox/icons/alarm-clock.svg").size(12).flex_none().text_color(t.accent)).child(left(napUntil(a), now))
+      ? h_flex().gap(4).items_center().text_color(t.accent).child(svg("mods/inbox/icons/alarm-clock.svg").size(12).flex_none().text_color(t.accent)).child(left(napUntil(a), now))
       : !ghost && ago(settledAt(a)[0], now);
-    const base = h_flex().id(`${ghost ? "ghost-" : ""}slim-${a.address}`).h(SLIM).px(10).gap(10).flex_none().items_center().rounded(6);
+    const base = h_flex().id(`${ghost ? "ghost-" : ""}slim-${a.address}`).h(SLIM).px(10).gap(10).flex_none().items_center().rounded(8);
     return (ghost ? base : row(base, a, details).role("button").accessibility_label(title(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a)).on_click(open(a)))
       .when(on, (el) => el.bg(t.selected))
       .when(!on && !ghost && !dragging && !view.sweep?.moved, (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
@@ -220,7 +220,7 @@ export function inboxRowView(view, t, model, actions, drag) {
         : h_flex().id(`slim-corner-${a.address}`).relative().h(24).min_w(32).flex_none().items_center().justify_end()
           .child(div().flex_none().text_size(12).text_color(t.dim).opacity(over ? 0 : 1).transition("opacity", MOTION).child(time))
           .child(div().absolute().top(0).right(-4).child(tip(view, t, undoId, undoLabel, undo, { action: on && !napping ? settleKey() : undefined, delay }))))
-      .when(!ghost, (el) => stop(view, t, `slim-${a.address}`, el));
+      .when(!ghost, (el) => stop(view, t, `slim-${a.address}`, el, 8));
   };
 
 

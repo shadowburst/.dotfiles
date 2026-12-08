@@ -82,7 +82,7 @@ export const detailsLine = (t, mark, text) => h_flex().gap(8).min_w(0).items_cen
 const detailsFade = /** @type {const} */ ({ duration: 150, easing: "ease-out" });
 export function detailsCard(view, t, key, title, lines, { wrap, hide, from = -4 } = /** @type {{ wrap?: any, hide?: any, from?: number }} */ ({})) {
   const shown = view.details === key && view.detailsIn && !hide;
-  return v_flex().id(`details-card-${key}`).max_w(320).p(12).gap(8).rounded(6).border(1).border_color(t.border)
+  return v_flex().id(`details-card-${key}`).max_w(320).p(12).gap(8).rounded(8).border(1).border_color(t.border)
     // Solid: T3's glass blurs what's behind it, which a mod can't, and a terminal's text would show through.
     .bg(t.chrome).shadow_xl().text_size(12).line_height("16px").opacity(shown ? 1 : 0).left(shown ? 0 : from).transition("opacity", detailsFade).transition("left", detailsFade)
     .child(div().min_w(0).when(!wrap, el => el.truncate()).line_height(1.25).font_medium().text_color(t.foreground).child(title))

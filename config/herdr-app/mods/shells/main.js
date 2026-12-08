@@ -14,7 +14,7 @@
 // ready worktrees and ends unused viewers.
 //
 // Keys in the list: j/k or arrows select, g/G or Home/End go to the ends, ↵ types in the shell (click the list to come back),
-// t keeps it as a tab, x stops it (twice), d dismisses a finished one, Esc closes.
+// t keeps it as a tab, x stops it (twice), d dismisses a finished one, ? shows every key, Esc closes.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
@@ -23,14 +23,21 @@ import {
   SECTIONS, ago, closeShells, dismiss, folder, openShells, output, placeTask, prune, sections, selected, shells, startViewer, terminalOf, tidyViewers, where,
 } from "./data.js";
 import { pollChildren } from "./children.js";
+import { ICON, STATES, alpha, badge, button, empty, footer, header, keyList, loading } from "./ui.js";
 
-const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
-const WORD = { blocked: "needs you", failed: "failed", working: "working", running: "running", ready: "ready", idle: "idle", done: "done", finished: "finished" };
-
-function alpha(color, a) {
-  if (!/^#[0-9a-f]{6}$/i.test(color ?? "")) return color;
-  return color + Math.round(a * 255).toString(16).padStart(2, "0");
-}
+const WORD = { ...STATES, failed: "Failed", running: "Running", ready: "Ready", finished: "Done" };
+const HELP = [{ id: "list", title: "Shells", rows: [
+  ["j k ↓ ↑", "Select the next or previous shell"],
+  ["g G", "Select the first or last shell"],
+  ["↵", "Type in the shell (click the list to come back)"],
+  ["t", "Keep the shell as a tab"],
+  ["x x", "Stop the shell"],
+  ["d", "Dismiss a finished shell"],
+  ["?", "Show or hide every key"],
+  ["Esc", "Close"],
+] }];
+const help = () => Boolean(shared("shells.help"));
+const showHelp = (on) => setShared("shells.help", on);
 
 const tone = (t, s) => ({ blocked: t.blocked, failed: t.blocked, working: t.working, running: t.working, ready: t.done, done: t.done })[s.status]
   ?? (s.kind === "agent" ? t.accent : t.dim);
@@ -241,7 +248,8 @@ export default class Shells extends View {
     if (["g", "home"].includes(key)) return this.move(-Infinity, cx);
     if (["G", "end"].includes(key)) return this.move(Infinity, cx);
     if (key === "enter") return this.type();
-    if (key === "escape") return closeShells();
+    if (key === "?") return showHelp(!help());
+    if (key === "escape") return help() ? showHelp(false) : closeShells();
     if (key === "t") return this.keep();
     if (key === "x") return this.stop(cx);
     if (key === "d") return this.dismiss(cx);
@@ -260,44 +268,17 @@ export default class Shells extends View {
     return box.bg(t.popover).child(this.footer(t));
   }
 
-  ui(t) {
-    const kbd = (text, color = t.dim, bg = alpha(t.foreground, 0.07)) =>
-      h_flex().flex_none().px(5).h(18).min_w(18).items_center().justify_center().rounded(4).bg(bg).text_size(10.5).text_color(color).child(text);
-    const button = (id, label, key, click, kind = "") => {
-      const [bg, fg, border] = kind === "primary" ? [t.solid, t.solid_foreground, t.solid]
-        : kind === "danger" ? [t.blocked, t.background, t.blocked] : [t.raised, t.foreground, t.border];
-      return h_flex().id(`btn-${id}`).flex_none().h(32).px(12).gap(8).items_center().rounded(8).cursor_pointer()
-        .border(1).border_color(border).bg(bg).text_color(fg).font_medium().text_size(12.5)
-        .hover((s) => s.opacity(0.88)).on_click((_e, cx) => click(cx))
-        .child(label)
-        .when(Boolean(key), (el) => el.child(kbd(key, kind ? fg : t.dim, kind ? alpha(t.background, 0.18) : alpha(t.foreground, 0.07))));
-    };
-    const badge = (text, color) => h_flex().flex_none().h(20).px(7).items_center().rounded_full()
-      .bg(alpha(color, 0.14)).text_color(color).text_size(11).font_medium().child(text);
-    return { kbd, button, badge };
-  }
-
   header(t) {
     const w = where(), space = spaces().find((s) => s.id === w?.space);
     const tab = space?.tabs.find((x) => x.id === w?.tab);
     const n = shells().length;
-    return h_flex().size_full().px(20).gap(12).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_none().size(34).rounded(9).bg(alpha(t.accent, 0.16)).flex().items_center().justify_center()
-        .child(svg(ICON("terminal")).size(17).text_color(t.accent)))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().font_semibold().text_size(14.5).child("Shells"))
-        .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
-          .when(Boolean(space), (el) => el.child(svg(ICON("folder")).size(12)).child(div().truncate().child(space.name))
-            .child(div().text_color(t.dim).child("·")).child(div().truncate().child(`Tab ${tab?.name ?? ""}`))
-            .child(div().text_color(t.dim).child("·")))
-          .child(div().flex_none().child(`${n} ${n === 1 ? "shell" : "shells"}`))))
-      .child(div().id("shells-close").flex_none().size(28).rounded(6).flex().items_center().justify_center().cursor_pointer()
-        .text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Close (Esc)").on_click(() => closeShells()).child("Esc"));
+    const place = space ? [svg(ICON("folder")).size(12), div().truncate().child(space.name), div().text_color(t.dim).child("·"),
+      div().truncate().child(`Tab ${tab?.name ?? ""}`), div().text_color(t.dim).child("·")] : [];
+    return header(t, { id: "shells", icon: ICON("terminal"), title: help() ? "Keys" : "Shells", close: () => closeShells(),
+      subtitle: h_flex().min_w(0).gap(6).items_center().children(place).child(div().flex_none().child(`${n} ${n === 1 ? "shell" : "shells"}`)) });
   }
 
   list(t) {
-    const ui = this.ui(t);
     const groups = sections(shells(), where()), collapsed = shared("shells.collapsed") ?? {};
     const sel = shared("shells.selected"), now = Date.now();
     const rows = [];
@@ -314,17 +295,18 @@ export default class Shells extends View {
       if (!items.length) rows.push(div().flex_none().h(28).pl(30).text_size(12).text_color(t.dim).child("Nothing runs here."));
       for (const s of items) {
         this.index.set(s.key, rows.length);
-        rows.push(this.row(s, s.key === sel, t, ui, id === "everywhere", now));
+        rows.push(this.row(s, s.key === sel, t, id === "everywhere", now));
       }
     }
-    return v_flex().id("shells-list").key_context("Shells").track_focus(this.handle)
+    const keys = v_flex().id("shells-list").key_context("Shells").track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_down("left", () => this.handle.focus())
-      .size_full().pr(8).gap(2).overflow_y_scrollbar().track_scroll(this.scroll)
-      .children(rows);
+      .size_full().pr(8);
+    if (help()) return keys.child(keyList(t, "shells-keys", HELP, "list"));
+    return keys.gap(2).overflow_y_scrollbar().track_scroll(this.scroll).children(rows);
   }
 
-  row(s, on, t, ui, elsewhere, now) {
+  row(s, on, t, elsewhere, now) {
     const c = tone(t, s);
     const where = elsewhere && s.place?.space ? spaces().find((x) => x.id === s.place.space)?.name : null;
     const kind = s.kind === "agent" ? s.tag ?? s.program?.name ?? "agent" : s.labels["task.kind"] === "worktree" ? s.labels["task.branch"] ?? (s.status === "running" ? "naming the branch" : "worktree") : s.kind;
@@ -337,7 +319,7 @@ export default class Shells extends View {
         .child(div().truncate().text_size(13).when(on, (el) => el.font_medium()).child(s.name))
         .child(div().truncate().text_size(11).text_color(t.dim).child(sub)))
       .when(["working", "running"].includes(s.status), (el) => el.child(svg(ICON("spinner")).size(13).flex_none().text_color(c).spin(900)))
-      .when(!["working", "running", "idle"].includes(s.status), (el) => el.child(ui.badge(WORD[s.status] ?? s.status, c)));
+      .when(!["working", "running", "idle"].includes(s.status), (el) => el.child(badge(t, WORD[s.status] ?? s.status, c)));
   }
 
   bar(t) {
@@ -354,29 +336,21 @@ export default class Shells extends View {
 
   output(t) {
     const s = selected();
-    if (!s) return v_flex().size_full().items_center().justify_center().gap(10).text_color(t.dim)
-      .child(svg(ICON("terminal")).size(22)).child(shells().length ? "Select a shell." : "No shells run.");
-    if (s.live && s.session) return v_flex().size_full().items_center().justify_center().gap(10).text_color(t.dim)
-      .child(svg(ICON("spinner")).size(18).spin(900)).child(`Starting the view of ${s.name}…`);
-    if (this.text == null) return v_flex().size_full().items_center().justify_center().child(svg(ICON("spinner")).size(18).text_color(t.dim).spin(900));
+    if (!s) return empty(t, shells().length ? "Select a shell." : "No shells run.", ICON("terminal"));
+    if (s.live && s.session) return loading(t, `Starting the view of ${s.name}…`);
+    if (this.text == null) return loading(t);
     return div().id("shells-output").size_full().p(12).overflow_y_scrollbar()
       .font_family(settings().font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.muted)
       .children(this.text.split("\n").map((line) => div().min_h(16).child(line || " ")));
   }
 
   footer(t) {
-    const ui = this.ui(t), s = selected(), m = message();
-    // Done: muted. Failed: red with an x.
-    const color = m && !m.ok ? t.blocked : t.muted;
+    const s = selected(), m = message();
     const actions = [];
-    if (s?.live && !s.session) actions.push(ui.button("stop", "Stop", "x", (cx) => this.stop(cx), "danger"), ui.button("keep", "Keep as tab", "t", () => this.keep()));
-    if (s && !s.live) actions.push(ui.button("dismiss", "Dismiss", "d", (cx) => this.dismiss(cx)));
-    if (s?.live && shared("shells.shown")) actions.push(ui.button("type", "Type", "↵", () => this.type(), "primary"));
-    actions.push(ui.button("close", "Close", "Esc", () => closeShells()));
-    return h_flex().size_full().px(20).gap(8).items_center().border_t(1).border_color(t.border).bg(alpha(t.background, 0.35))
-      .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(12.5).text_color(color)
-        .when(Boolean(m) && !m.ok, (el) => el.child(svg(ICON("x")).size(14)))
-        .child(div().truncate().child(m?.text ?? "")))
-      .children(actions);
+    if (s?.live && !s.session) actions.push(button(t, "btn-stop", "Stop", (cx) => this.stop(cx), { kind: "danger", key: "x" }), button(t, "btn-keep", "Keep as tab", () => this.keep(), { key: "t" }));
+    if (s && !s.live) actions.push(button(t, "btn-dismiss", "Dismiss", (cx) => this.dismiss(cx), { key: "d" }));
+    if (s?.live && shared("shells.shown")) actions.push(button(t, "btn-type", "Type", () => this.type(), { kind: "primary", key: "↵" }));
+    return footer(t, { id: "shells", status: m?.text ?? "", error: Boolean(m) && !m.ok, actions: help() ? [] : actions,
+      help: { open: help(), toggle: () => showHelp(!help()) } });
   }
 }

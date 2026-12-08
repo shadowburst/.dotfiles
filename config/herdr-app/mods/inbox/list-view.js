@@ -7,6 +7,7 @@ import { stop } from "./focus.js";
 import { inboxTop } from "./filter.js";
 import { FIRST, MORE } from "./row-model.js";
 import { KEY } from "./store.js";
+import { empty } from "./ui.js";
 
 // T3's slim rows and Show more (h-9) and its shelves' headers (h-8), logical px.
 export const SLIM = 36, SHELF = 32;
@@ -23,9 +24,9 @@ export function inboxList(view, t, model, actions, drag, draw, cx) {
   const scoped = sp.filter((s) => scope.includes(s.id));
   const lane = (section, xs, draw, spacing) => drag.lane(section, xs, draw, spacing, fly);
   // A shelf's header, folding it: label, then count and chevron at the far edge; the chevron is an indicator, lit with its row.
-  // As T3's: 2px in from the rows' edges, the count in normal weight.
+  // As the other mods' section titles: 11 px semibold, dim; the count in normal weight.
   const shelf = (id, label, count, open, toggle, extra) => stop(view, t, id, h_flex().id(id).h(SHELF).mx(2).px(8).gap(8).flex_none().items_center()
-    .text_size(12).font_medium().text_color(t.dim)
+    .text_size(11).font_semibold().text_color(t.dim)
     .role("button").accessibility_label(`${open ? "Hide" : "Show"} ${label.toLowerCase()} agents`)
     .on_hover((on, cx) => {
       if (on) view.overShelf = id;
@@ -40,7 +41,7 @@ export function inboxList(view, t, model, actions, drag, draw, cx) {
     .when(Boolean(extra), (el) => el.child(extra))
     .child(div().font_normal().child(String(count)))
         // 12px, as T3's section chevron; -2: its middle under the top row's last button, 22px from the sidebar's edge.
-    .child(svg(`mods/t3-inbox/icons/chevron-${open ? "down" : "right"}.svg`).size(12).mr(-2).flex_none().text_color(view.overShelf === id ? t.foreground : t.dim)));
+    .child(svg(`mods/inbox/icons/chevron-${open ? "down" : "right"}.svg`).size(12).mr(-2).flex_none().text_color(view.overShelf === id ? t.foreground : t.dim)));
 
   // The list's motion, as T3's (Sidebar.motion.ts): when the rows' order or sections change, a row that moved slides from
   // where it was, one that's new fades in from 40px above, one that left fades out where it was; 150ms ease-out. Not
@@ -137,10 +138,10 @@ export function inboxList(view, t, model, actions, drag, draw, cx) {
         title: `Close ${doomed.length} terminal${doomed.length === 1 ? "" : "s"}?`,
         detail: "This ends the terminals of your settled agents. The tab you're on stays.",
         yes: "Close",
-        command: { name: "t3-inbox.clear" },
+        command: { name: "inbox.clear" },
       };
       // The layout's T3 dialog is t3-actions'; published alone (no `home` prop) this mod has only the shipped one.
-      openOverlay(props()?.home ? { mod: "t3-actions", kind: "dialog", frame: "none", width: 512, props: { actions: "confirm", ...ask } }
+      openOverlay(props()?.home ? { mod: "t3-actions", kind: "dialog", width: 512, props: { actions: "confirm", ...ask } }
         : { mod: "confirm", kind: "dialog", props: ask });
       cx.notify();
     })
@@ -156,7 +157,7 @@ export function inboxList(view, t, model, actions, drag, draw, cx) {
     .when(dragging && others(rows).length === 0 && !(rows.length > 0 && !plan), (el) => el
       .child(plan?.gap === "head-settled" ? gap("head-settled") : placeholder("settled", "Settled")))
     .children(lane("settled", rows, (a) => slim(a), 0))
-    .when(view.open && put.length > view.limit, (el) => el.child(fly("m:more", "marker", stop(view, t, "settled-more", h_flex().id("settled-more").h(SLIM).px(10).gap(10).flex_none().items_center().rounded(6)
+    .when(view.open && put.length > view.limit, (el) => el.child(fly("m:more", "marker", stop(view, t, "settled-more", h_flex().id("settled-more").h(SLIM).px(10).gap(10).flex_none().items_center().rounded(8)
       .text_color(lit("settled-more", t.dim)).hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)).on_hover(glow(view, "settled-more"))
       .role("button").accessibility_label("Show more settled agents")
       .on_click((_e, cx) => {
@@ -164,8 +165,8 @@ export function inboxList(view, t, model, actions, drag, draw, cx) {
         view.limit += MORE;
         cx.notify();
       })
-      .child(svg("mods/t3-inbox/icons/chevron-down.svg").size(16).flex_none())
-      .child(`Show ${Math.min(MORE, put.length - view.limit)} more`)))));
+      .child(svg("mods/inbox/icons/chevron-down.svg").size(14).flex_none())
+      .child(`Show ${Math.min(MORE, put.length - view.limit)} more`), 8))));
 
   const top = inboxTop(view, t, model);
   const body = v_flex().id("inbox-list").relative().flex_1().min_h(0).px(8).pt(LIST_TOP).pb(8).overflow_y_scroll()
@@ -180,9 +181,9 @@ export function inboxList(view, t, model, actions, drag, draw, cx) {
         .child(plan?.gap === "head-active" ? gap("head-active") : placeholder("active", "Active")))
       .children(lane("active", out, (a) => card(a), CARD_GAP))
       // As T3's: only a list with nothing in it says so; Active alone being empty stays blank.
-      .when(list.length === 0, (el) => el.child(fly("m:empty", "marker", div().px(8).py(24).text_center().text_size(12).line_height("16px").text_color(t.dim)
-        .child(!every.length ? "Nothing here yet. Agents and panes that report a status show up here."
-          : scoped.length > 1 ? "Nothing in these spaces yet" : `Nothing in ${scoped[0].name} yet`))))
+      .when(list.length === 0, (el) => el.child(fly("m:empty", "marker", div().px(8).py(24).text_center()
+        .child(empty(t, !every.length ? "Nothing here yet. Agents and panes that report a status show up here."
+          : scoped.length > 1 ? "Nothing in these spaces yet" : `Nothing in ${scoped[0].name} yet`, "mods/inbox/icons/inbox.svg")))))
       // While dragging, Settled shows even empty: it's where a drop settles.
       // The free space above the shelves pushes them to the bottom; a drag over it lands in Active, as T3's
       // nearest-row drop does.

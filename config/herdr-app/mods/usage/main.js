@@ -2,12 +2,19 @@
 // of every logged-in account, after T3 Code's Usage → Limits page: one section
 // per provider, one card per window with what is left, a pacing tick and its reset.
 // The same mod in an overlay is that dialog.
-// Key command: "mod.open:usage" (toggles).
+// Key command: "mod.open:usage" (toggles). In the dialog: Ctrl+R checks again, ? shows every key.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, layout, props, run, setShared, shared, theme } from "herdr";
 import * as usage from "./sources.js";
+import { card, empty, footer, header, iconButton, keyList, loading, refreshIcon } from "./ui.js";
+
+const HELP = [{ id: "usage", title: "Usage limits", rows: [
+  ["Ctrl-r", "Check the limits again"],
+  ["?", "Show or hide every key"],
+  ["Esc", "Close"],
+] }];
 
 // T3 Code's rule: opening checks again only when the last check is older.
 const STALE_MS = 5 * 60_000;
@@ -35,7 +42,11 @@ export default class Usage extends View {
 
   initView(cx) {
     this.handle = cx.focus_handle();
-    cx.bind_keys([{ keystroke: "ctrl-r", action: "usage_refresh", context: "Usage" }]);
+    cx.bind_keys([
+      { keystroke: "ctrl-r", action: "usage_refresh", context: "Usage" },
+      { keystroke: "escape", action: "usage_escape", context: "Usage" },
+    ]);
+    this.help = false;
     this.handle.focus();
     this.rows = null; // [{ account, entry, error, loading }]
     this.discoveryErrors = [];
@@ -73,13 +84,6 @@ export default class Usage extends View {
     }));
   }
 
-  iconButton(id, icon, tip, action) {
-    const t = theme();
-    return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(6)
-      .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .role("button").accessibility_label(tip).tooltip(tip).on_click(action).child(icon);
-  }
-
   bar(id, window, remaining, color, t) {
     // The tick is where even spending would be: the share of the window still to run.
     const timeLeft = usage.timeLeftPercent(window, this.now);
@@ -94,7 +98,7 @@ export default class Usage extends View {
     const stale = Boolean(row.error);
     const color = stale ? t.dim : usage.fillColor(remaining, base, t);
     const id = `${row.account.key}-${window.id}`;
-    return h_flex().id(`card-${id}`).gap(24).items_center().p(16).rounded(8).border(1).border_color(t.border)
+    return card(t).flex_row().id(`card-${id}`).gap(24).items_center().p(16)
       .child(v_flex().w(176).flex_none().gap(2)
         .child(div().text_size(13).font_medium().text_color(t.foreground).truncate().child(window.label))
         .child(h_flex().items_baseline().gap(8)
@@ -112,7 +116,7 @@ export default class Usage extends View {
     const status = row.loading
       ? div().text_color(t.dim).child("Checking…")
       : row.error
-        ? div().text_color(t.ansi1).truncate().child(row.error)
+        ? div().text_color(t.blocked).truncate().child(row.error)
         : div().text_color(t.dim).child(row.entry ? `Updated ${usage.age(row.entry.fetchedAt, this.now)}` : "");
     const windows = snapshot?.windows ?? [];
     return v_flex().gap(10)
@@ -137,35 +141,43 @@ export default class Usage extends View {
       .children(rows.map((row) => this.account(row, base, t)));
   }
 
+  showHelp(on, cx) {
+    this.help = on;
+    cx.notify();
+  }
+
   renderView() {
     const t = theme();
-    const loading = (this.rows ?? []).some((row) => row.loading);
+    const busy = (this.rows ?? []).some((row) => row.loading);
     this.now ??= Date.now();
-    const refreshIcon = svg("mods/usage/refresh.svg").size(15);
+    const close = () => closeOverlay(props().overlay);
     const body = !this.rows
-      ? [div().text_size(13).text_color(t.muted).child("Looking for logins…")]
+      ? loading(t, "Looking for logins…")
       : this.rows.length === 0
-        ? [div().text_size(13).text_color(t.muted).child("No subscription logins found on the available machines.")]
-        : ["claude", "chatgpt"]
-          .map((provider) => [provider, this.rows.filter((row) => row.account.provider === provider)])
-          .filter(([, rows]) => rows.length > 0)
-          .map(([provider, rows]) => this.section(provider, rows, t));
-    body.push(...(this.discoveryErrors ?? []).map((error) => div().text_size(12).text_color(t.blocked).child(error)));
-    return v_flex().id("usage-view").size_full().bg(t.popover).text_color(t.foreground)
+        ? empty(t, "No subscription logins found on the available machines.", "mods/usage/gauge.svg")
+        : div().id("usage-body").flex_1().min_h(0).overflow_y_scrollbar()
+          .child(v_flex().w_full().max_w(880).mx_auto().px(24).py(20).gap(28).children(["claude", "chatgpt"]
+            .map((provider) => [provider, this.rows.filter((row) => row.account.provider === provider)])
+            .filter(([, rows]) => rows.length > 0)
+            .map(([provider, rows]) => this.section(provider, rows, t))));
+    const errors = this.discoveryErrors ?? [];
+    return v_flex().id("usage-view").size_full().bg(t.popover).text_color(t.foreground).text_size(13)
       .key_context("Usage").track_focus(this.handle)
+      .on_action("usage_escape", (_e, cx) => (this.help ? this.showHelp(false, cx) : close()))
       .on_action("usage_refresh", (_e, cx) => cx.spawn((cx) => this.refresh(cx, 0)))
-      .child(h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_none().size(34).rounded(9).bg(`${t.accent}29`).flex().items_center().justify_center()
-          .child(svg("mods/usage/gauge.svg").size(17).text_color(t.accent)))
-        .child(v_flex().flex_1().min_w(0).gap(1)
-          .child(div().text_size(14.5).font_semibold().child("Usage limits"))
-          .child(div().text_size(12).text_color(t.muted).truncate().child("Subscription limits across your accounts")))
-        .child(this.iconButton("usage-refresh", loading ? refreshIcon.spin(900) : refreshIcon, "Refresh limits (Ctrl+R)", (_e, cx) => {
+      .on_key_down((e, cx) => {
+        if (e.key_char !== "?") return;
+        cx.stop_propagation();
+        this.showHelp(!this.help, cx);
+      })
+      .child(header(t, { id: "usage", icon: "mods/usage/gauge.svg", title: this.help ? "Keys" : "Usage limits",
+        subtitle: "Subscription limits across your accounts", close,
+        actions: [iconButton(t, "usage-refresh", refreshIcon(busy), "Refresh limits (Ctrl+R)", (_e, cx) => {
           cx.spawn((cx) => this.refresh(cx, 0));
-        }))
-        .child(this.iconButton("usage-close", div().text_size(11).text_color(t.dim).child("Esc"), "Close (Esc)", () => closeOverlay(props().overlay))))
-      .child(div().id("usage-body").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(v_flex().w_full().max_w(880).mx_auto().px(24).py(20).gap(28).children(body)));
+        })] }))
+      .child(this.help ? v_flex().flex_1().min_h(0).px(20).py(16).child(keyList(t, "usage-keys", HELP, "usage")) : body)
+      .child(footer(t, { id: "usage", status: busy ? "Checking the limits…" : errors.join(" · "), busy, error: !busy && errors.length > 0,
+        help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx) } }));
   }
 
   // ---- the sidebar row -------------------------------------------------------

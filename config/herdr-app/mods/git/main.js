@@ -37,6 +37,7 @@ import { Job } from "./job.js";
 import { Graph } from "./graph.js";
 import { startCreation } from "./create.js";
 import { startAdoption, startRemoval } from "./remove.js";
+import { alpha, badge, button, card, cardBar, empty, footer, header, iconButton, kbd, keyList, loading, refreshIcon, search, segment, segments } from "./ui.js";
 
 const CHOICES = ["workspace", "agent", "model", "effort", "branch", "base"];
 const CHOICE_KEYS = ["up", "down", "enter", "escape", "tab", "shift-tab"];
@@ -145,12 +146,6 @@ const FETCH_AGE = 60_000;
 
 // The last lines of a command's output: a failed task's reason, for the status line.
 const brief = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).join(" ");
-
-// A theme color with an alpha (0..1); theme colors are #rrggbb.
-function alpha(color, a) {
-  if (!/^#[0-9a-f]{6}$/i.test(color ?? "")) return color;
-  return color + Math.round(a * 255).toString(16).padStart(2, "0");
-}
 
 // Where the popup was asked from: the focused terminal's folder, else the shown space's.
 function callerFolder(space) {
@@ -1411,51 +1406,25 @@ export default class Worktrees extends View {
       .child(this.footer(t, ui));
   }
 
-  // Small parts that every view draws the same way.
+  // Small parts that every view draws the same way (ui.js, as in the other dialogs).
   ui(t) {
-    const kbd = (text, color = t.dim, bg = alpha(t.foreground, 0.07)) =>
-      h_flex().flex_none().px(5).h(18).min_w(18).items_center().justify_center().rounded(4).bg(bg).text_size(10.5).text_color(color).child(text);
     // kind: "primary", "danger" or "" (a plain button).
-    const button = (id, label, key, click, kind = "", disabled = false) => {
-      const [bg, fg, border] = kind === "primary" ? [t.solid, t.solid_foreground, t.solid]
-        : kind === "danger" ? [t.blocked, t.background, t.blocked] : [t.raised, t.foreground, t.border];
+    const btn = (id, label, key, click, kind = "", disabled = false) => {
       const action = this.view === "new" && id === "launch";
-      return (action ? Button.new(`btn-${id}`).track_focus(this.choiceHandles[id]).disabled(disabled) : h_flex().id(`btn-${id}`))
-        .flex().flex_none().h(32).px(12).gap(8).items_center().rounded(8)
-        .border(1).border_color(border).bg(bg).text_color(fg).font_medium().text_size(12.5)
-        .when(action && this.choiceHandles[id].is_focused(), (el) => el.border_color(t.accent))
-        .when(disabled, (el) => el.opacity(0.45))
-        .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => click(cx)))
-        .child(label)
-        .when(Boolean(key), (el) => el.child(kbd(key, kind ? fg : t.dim, kind ? alpha(t.background, 0.18) : alpha(t.foreground, 0.07))));
+      return button(t, `btn-${id}`, label, click, { kind, key, disabled, focus: action ? this.choiceHandles[id] : null });
     };
-    const badge = (text, color, icon) => h_flex().flex_none().h(20).px(7).gap(4).items_center().rounded_full()
-      .bg(alpha(color, 0.14)).text_color(color).text_size(11).font_medium()
-      .when(Boolean(icon), (el) => el.child(svg(ICON(icon)).size(11)))
-      .child(text);
-    return { kbd, button, badge };
+    return { kbd: (text, color, bg) => kbd(t, text, color, bg), button: btn, badge: (text, color, icon) => badge(t, text, color, icon) };
   }
 
   header(t, ui) {
     const title = this.help ? "Keys" : { list: "Git", new: "New worktree", merge: "Merge worktree", adopt: "Adopt worktree", remove: "Remove worktree", commit: "Commit", push: "Push rejected" }[this.view] ?? "Git";
     const icon = this.help ? OWN("keyboard") : { new: ICON("plus"), merge: ICON("git-compare"), adopt: ICON("circle-check"), remove: ICON("archive"), commit: OWN("git-commit"), push: OWN("upload") }[this.view] ?? ICON("git-branch");
-    return h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_none().size(34).rounded(9).bg(alpha(t.accent, 0.16)).flex().items_center().justify_center()
-        .child(svg(icon).size(17).text_color(t.accent)))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().font_semibold().text_size(14.5).child(title))
-        .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
-          .when(Boolean(this.repo), (el) => el
-            .child(svg(ICON("folder")).size(12))
-            .child(div().truncate().child(this.repo.machine ? `${this.repo.name} · ${this.repo.machine}` : this.repo.name))
-            .child(div().text_color(t.dim).child("·"))
-            .child(svg(ICON("branch")).size(12))
-            .child(div().truncate().child(this.repo.base)))))
-      .child(Button.new("wt-close").flex_none().size(28).rounded(6).flex().items_center().justify_center().cursor_pointer()
-        .disabled(Boolean((this.busy || this.running) && !this.watching)).text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .accessibility_label("Escape").tooltip("Back or close (Esc)")
-        .on_click((_e, cx) => this.escape(cx))
-        .child("Esc"));
+    const where = this.repo ? [svg(ICON("folder")).size(12), div().truncate().child(this.repo.machine ? `${this.repo.name} · ${this.repo.machine}` : this.repo.name),
+      div().text_color(t.dim).child("·"), svg(ICON("branch")).size(12), div().truncate().child(this.repo.base)] : [];
+    const fetch = this.repo && this.view === "list" && !this.help
+      ? [iconButton(t, "wt-fetch", refreshIcon(Boolean(this.fetching)), "Fetch all remotes (f)", (_e, cx) => this.fetchAll(cx), { disabled: Boolean(this.fetching) })] : [];
+    return header(t, { id: "wt", icon, title, subtitle: h_flex().min_w(0).gap(6).items_center().children(where), actions: fetch,
+      close: (cx) => this.escape(cx), closeTip: "Back or close (Esc)", closeDisabled: Boolean((this.busy || this.running) && !this.watching) });
   }
 
   // The status on the left; on the right, the key that lists every key.
@@ -1466,45 +1435,18 @@ export default class Worktrees extends View {
     const error = this.message && !this.ok;
     const text = this.busy || (error ? this.message : loading || this.message);
     const spinning = Boolean(this.busy || (!error && loading));
-    const failed = Boolean(text) && !spinning && error;
-    return h_flex().flex_none().h(36).px(20).gap(8).items_center().border_t(1).border_color(t.border).bg(alpha(t.background, 0.35))
-      .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(12.5).text_color(failed ? t.blocked : t.muted)
-        .when(spinning, (el) => el.child(svg(ICON("spinner")).size(14).spin(900)))
-        .when(failed, (el) => el.child(svg(ICON("x")).size(14)))
-        .child(div().truncate().when(Boolean(text), (el) => el.tooltip(text)).child(text || "")))
-      .child(h_flex().id("wt-help").flex_none().gap(6).items_center().px(6).py(3).rounded(5).cursor_pointer()
-        .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .accessibility_label(this.help ? "Close the key list" : "Show every key")
-        .on_click((_e, cx) => this.showHelp(!this.help, cx))
-        .child(ui.kbd("?")).child(this.help ? "Close" : "Keys"));
+    return footer(t, { id: "wt", status: text || "", busy: spinning, error: Boolean(text) && !spinning && Boolean(error),
+      help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx) } });
   }
 
   // Every key, by place: the current view's section first.
   helpView(t, ui) {
     const here = this.view === "list" ? "list" : this.view === "new" ? "new" : this.view === "commit" ? "commit" : "confirm";
-    const sections = [...HELP].sort((a, b) => (b.id === here) - (a.id === here));
-    const section = ({ id, title, rows }) => v_flex().flex_none().gap(2)
-      .child(div().pb(6).text_size(11.5).font_semibold().text_color(id === here ? t.accent : t.muted).child(title))
-      .children(rows.map(([keys, what]) => h_flex().min_h(24).gap(12).items_center()
-        .child(h_flex().flex_none().w(150).gap(4).items_center().flex_wrap()
-          .children(keys.split(" ").map((k) => ui.kbd(k, t.foreground))))
-        .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(what))));
-    // Two columns of about the same height: a section counts its rows and its title.
-    const size = (s) => s.rows.length + 2;
-    const total = sections.reduce((n, s) => n + size(s), 0);
-    let left = 0, half = 0;
-    while (half < sections.length && left + size(sections[half]) / 2 < total / 2) left += size(sections[half++]);
-    const column = (list) => v_flex().flex_1().min_w(0).gap(20).children(list.map(section));
-    return div().id("wt-help-list").size_full().overflow_y_scrollbar()
-      .child(h_flex().w_full().max_w(980).mx_auto().gap(40).items_start()
-        .child(column(sections.slice(0, half)))
-        .child(column(sections.slice(half))));
+    return keyList(t, "wt-help-list", HELP, here);
   }
 
-  emptyView(t, text, loading = false) {
-    return v_flex().size_full().items_center().justify_center().gap(10).text_color(loading ? t.muted : t.blocked)
-      .child(svg(ICON(loading ? "spinner" : "git-branch")).size(22).when(loading, (el) => el.spin(900)))
-      .child(div().child(text));
+  emptyView(t, text, busy = false) {
+    return busy ? loading(t, text) : empty(t, text, ICON("git-branch"));
   }
 
   // ---------------------------------------------------------------- list view
@@ -1512,11 +1454,7 @@ export default class Worktrees extends View {
   listView(t, ui) {
     const rows = this.visible();
     const mono = settings().font_family ?? "JetBrains Mono";
-    const search = h_flex().key_context("WtFilter").flex_none().h(34).px(10).gap(8).items_center().rounded(8)
-      .border(1).border_color(this.filtering ? t.accent : t.input).bg(t.background)
-      .child(svg(ICON("search")).size(14).text_color(t.dim))
-      .child(Input.new(this.filter).flex_1().h(30).text_color(t.foreground))
-      .when(!this.filtering, (el) => el.child(ui.kbd("/")));
+    const filter = search(t, Input.new(this.filter).flex_1().h(30).text_color(t.foreground), { on: this.filtering, hint: "/" }).key_context("WtFilter");
     const list = v_flex().flex_1().min_h(0).relative()
       .child(v_virtual_list("wt-rows", rows.length, 40, (i) => rowKey(rows[i]),
         (range) => rows.slice(range.start, range.end).map((r, i) => this.rowView(r, range.start + i === this.cursor, t, ui)))
@@ -1531,27 +1469,24 @@ export default class Worktrees extends View {
         })
         .size_full())
       .child(Scrollbar.vertical("wt-rows").absolute().inset_0());
-    const left = v_flex().w_full().h_full().pr(8).gap(10).child(search)
-      .child(rows.length ? list : v_flex().flex_1().items_center().justify_center().text_color(t.dim)
-        .child(this.rows.length ? "No branch matches." : this.rowsLoaded ? "No branches yet." : "Loading…"));
+    const left = v_flex().w_full().h_full().pr(8).gap(10).child(filter)
+      .child(rows.length ? list : v_flex().flex_1().min_h(0)
+        .child(this.rows.length ? empty(t, "No branch matches.", ICON("search")) : this.rowsLoaded ? empty(t, "No branches yet.", ICON("git-branch")) : loading(t, "Reading the branches…")));
 
     const r = this.current();
     const sel = this.previewFiles();
-    const tabs = h_flex().flex_none().p(3).gap(2).rounded(8).bg(alpha(t.foreground, 0.05)).children(PREVIEW_MODES.map((m, i) =>
-      h_flex().id(`wt-mode-${m}`).px(12).h(24).items_center().rounded(6).text_size(12).cursor_pointer()
-        .text_color(i === this.preview ? t.foreground : t.muted)
-        .when(i === this.preview, (el) => el.bg(t.raised).font_medium())
-        .when(i !== this.preview, (el) => el.hover((s) => s.text_color(t.foreground)))
+    const tabs = segments(t).children(PREVIEW_MODES.map((m, i) =>
+      segment(t, h_flex().id(`wt-mode-${m}`), i === this.preview)
         .on_click((_e, cx) => this.setPreview(i, cx))
         .child(m[0].toUpperCase() + m.slice(1))));
     const code = this.preview === 0 ? this.graph.render(t) : this.filesView(r, sel, t, mono);
-    const preview = v_flex().flex_1().min_w(0).h_full().ml(8).rounded(10).border(1).border_color(t.border).bg(t.background).overflow_hidden()
-      .child(h_flex().flex_none().h(44).px(10).gap(10).items_center().border_b(1).border_color(t.border)
+    const preview = card(t).flex_1().min_w(0).h_full().ml(8)
+      .child(cardBar(t)
         .child(tabs)
         .child(div().flex_1())
         .child(div().text_size(10.5).text_color(t.dim)
           .child(this.fetching ? "Fetching…" : this.fetched ? `Fetched ${new Date(this.fetched).toLocaleString()}` : "Fetch time unknown")))
-      .when(this.preview === DIFF && Boolean(r), (el) => el.child(h_flex().flex_none().h(44).px(10).gap(10).items_center().border_b(1).border_color(t.border)
+      .when(this.preview === DIFF && Boolean(r), (el) => el.child(cardBar(t)
         .child(div().flex_none().text_size(12).text_color(t.muted).child(LABELS.diffbase))
         .child(div().flex_1().min_w(0).max_w(320).child(this.choiceView("diffbase", this.dropdown === "diffbase", t)))))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6).child(code));
@@ -1720,7 +1655,7 @@ export default class Worktrees extends View {
     const choices = fields.filter((f) => CHOICES.includes(f) && !["workspace", "branch", "base"].includes(f));
     const opencodeNote = this.agent === "opencode" && this.opencodeError ? this.opencodeError : "";
     return v_flex().size_full().max_w(900).mx_auto().justify_center().gap(16)
-      .child(v_flex().flex_1().min_h(160).max_h(320).rounded(14).border(1).border_color(on("prompt") ? t.accent : t.input).bg(t.background)
+      .child(v_flex().flex_1().min_h(160).max_h(320).rounded(10).border(1).border_color(on("prompt") ? t.accent : t.input).bg(t.background)
         .child(h_flex().flex_none().px(10).pt(10)
           .child(div().w(240).child(this.choiceView("workspace", on("workspace"), t))))
         .child(div().key_context("WtPrompt").flex_1().min_h(0).px(16).py(14)
@@ -1739,7 +1674,7 @@ export default class Worktrees extends View {
 
   // The selected row as a card: name, folder, ahead/behind, changes and PR.
   rowCard(t, ui, r) {
-    return h_flex().flex_none().gap(12).items_center().p(14).rounded(10).border(1).border_color(t.border).bg(t.background)
+    return card(t).flex_row().flex_none().gap(12).items_center().p(14)
       .child(div().flex_none().size(34).rounded(9).bg(alpha(t.accent, 0.14)).flex().items_center().justify_center()
         .child(svg(ICON(r.path ? "git-branch" : "branch")).size(17).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0)
@@ -1759,8 +1694,7 @@ export default class Worktrees extends View {
 
   // Git's or wt's output, below the view.
   outView(t) {
-    return v_flex().id("wt-out").flex_1().min_h(0).p(12).rounded(10).border(1).border_color(t.border)
-      .bg(t.background).overflow_y_scroll()
+    return card(t).id("wt-out").flex_1().min_h(0).p(12).overflow_y_scroll()
       .font_family(settings().font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.muted)
       .children(this.out.slice(-300).map((l) => div().truncate().child(l || " ")));
   }
@@ -1815,7 +1749,7 @@ export default class Worktrees extends View {
   commitView(t, ui) {
     const r = this.sel;
     const why = refusal(r, "commit");
-    const box = v_flex().flex_1().min_h(160).rounded(14).border(1).border_color(t.accent).bg(t.background)
+    const box = v_flex().flex_1().min_h(160).rounded(10).border(1).border_color(t.accent).bg(t.background)
       .child(div().key_context("WtPrompt").flex_1().min_h(0).px(16).py(14)
         .child(Textarea.new(this.commitMsg).size_full().accessibility_label("Commit message").text_color(t.foreground)))
       .child(h_flex().flex_none().p(10).justify_end().child(this.aiButton(t, ui)));
@@ -1824,8 +1758,8 @@ export default class Worktrees extends View {
       .child(this.note(t, [why, t.blocked]));
     // The commit's content: the same list as the Changes tab, beside the message.
     const sel = this.previewFiles();
-    const files = v_flex().flex_1().min_w(0).h_full().ml(8).rounded(10).border(1).border_color(t.border).bg(t.background).overflow_hidden()
-      .child(h_flex().flex_none().h(44).px(14).gap(8).items_center().border_b(1).border_color(t.border)
+    const files = card(t).flex_1().min_w(0).h_full().ml(8)
+      .child(cardBar(t)
         .child(div().flex_1().font_medium().text_size(12.5).child("Changes to commit"))
         .when(this.previewHandle.is_focused(), (el) => el.child(div().text_size(11).text_color(t.dim).child("j/k move · ↵ open · Tab message"))))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6)

@@ -6,6 +6,7 @@ import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, ScrollHandl
 import { home, panes, pickFolder, settings, spaces } from "herdr";
 import { DAYS, INTERVALS, PRESETS, fromForm, parse, toForm, upcoming, when } from "./cron.js";
 import { HARNESSES, loadHarnesses, loadOpencodeModels, tilde } from "./data.js";
+import { segment, segments } from "./ui.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const LABELS = { name: "Name", text: "Prompt", harness: "Harness", model: "Model", effort: "Effort", folder: "Folder", preset: "Schedule",
@@ -288,10 +289,9 @@ export class Form {
     const row = (field, control) => v_flex().flex_1().min_w(0).gap(5)
       .child(div().text_size(11).text_color(t.muted).child(field === "text" && v.kind === "script" ? "Script" : LABELS[field])).child(control);
     const line = (...fields) => h_flex().w_full().gap(8).children(fields.map((f) => row(f, CHOICES.includes(f) ? this.choice(f, t) : this.input(f, t))));
-    const kinds = h_flex().w_full().p(2).gap(2).rounded(7).border(1).border_color(t.border).bg(t.background)
+    const kinds = segments(t).w_full()
       .children([["prompt", "Prompt", "mods/git/sparkles.svg"], ["script", "Script", ICON("terminal")]].map(([kind, label, icon]) =>
-        Button.new(`auto-kind-${kind}`).flex().flex_1().h(26).gap(6).items_center().justify_center().rounded(5).text_size(12).cursor_pointer()
-          .selected(v.kind === kind).bg(v.kind === kind ? t.selected : t.background).text_color(v.kind === kind ? t.foreground : t.muted)
+        segment(t, Button.new(`auto-kind-${kind}`).flex().flex_1(), v.kind === kind).selected(v.kind === kind)
           .on_click((_e, cx) => {
             v.kind = kind;
             // A new one notifies as other agents do; a script only if it fails.

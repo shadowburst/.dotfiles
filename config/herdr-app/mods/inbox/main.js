@@ -73,11 +73,11 @@ export default class Inbox extends View {
     this.search.on("change", (_e, cx) => { this.scopeAt = 0; cx.notify(); });
     this.search.on("submit", (_e, cx) => this.pick(this.matches()[this.scopeAt], false, cx));
     // An input can't be asked whether it has the keyboard.
-    this.search.on("focus", () => { this.searching = true; });
-    this.search.on("blur", () => { this.searching = false; });
+    this.search.on("focus", (_e, cx) => { this.searching = true; cx.notify(); });
+    this.search.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
     // The search field keeps the letters: Ctrl-j/n and Ctrl-k/p move the space list, as ↓ and ↑ do.
     cx.bind_keys([["ctrl-j", "down"], ["ctrl-n", "down"], ["ctrl-k", "up"], ["ctrl-p", "up"]]
-      .map(([keystroke, to]) => ({ keystroke, action: `t3_inbox_scope_${to}`, context: "InboxScope > Input" })));
+      .map(([keystroke, to]) => ({ keystroke, action: `inbox_scope_${to}`, context: "InboxScope > Input" })));
     // Takes the keyboard while a row is lifted, so Esc can put it back.
     this.keys = cx.focus_handle();
     // "Working 9s" counts up only while such a card shows.
@@ -88,9 +88,9 @@ export default class Inbox extends View {
     });
     // The cards' times (5m, 2h) move on by the minute, as T3's do.
     cx.timer.every(60000, (cx) => cx.notify());
-    // `t3-inbox.clear`: Clear's confirm dialog. `t3-inbox.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
-    // `t3-inbox.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
-    // `t3-inbox.undo`: the undo notice's Undo, when the sidebar footer (t3-chrome) shows it.
+    // `inbox.clear`: Clear's confirm dialog. `inbox.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
+    // `inbox.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
+    // `inbox.undo`: the undo notice's Undo, when the sidebar footer (t3-chrome) shows it.
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -202,7 +202,7 @@ export default class Inbox extends View {
     else if (JSON.stringify(shared(KEY.undo)) !== JSON.stringify(this.undoRequest)) cx.timer.after(0, (cx) => { this.consumeUndo(cx); cx.notify(); });
     const now = Date.now();
     const runs = agents(), all = terminals(), ps = panes(), sp = spaces(), f = focused();
-    // `pane:<id>` is a mod card's address, in t3-inbox.rows too. Docked alone, keep the original one-card-per-agentless-tab rule.
+    // `pane:<id>` is a mod card's address, in inbox.rows too. Docked alone, keep the original one-card-per-agentless-tab rule.
     // Home's mod is no one's work, whatever it reports (docs/adr/0005).
     const every = [...runs, ...sp.filter((s) => s.id !== shared(KEY.home)).flatMap((s) => s.tabs.flatMap((c) => {
       const cards = ps.filter(x => x.tab === c.id && x.mod && programOf(x)?.inbox);
@@ -302,7 +302,7 @@ export default class Inbox extends View {
       [...model.pinned, ...model.out, ...model.work, ...model.nap, ...model.put]);
     const draw = inboxRowView(this, t, model, actions, drag);
     const { top, list } = inboxList(this, t, model, actions, drag, draw, cx);
-    const tree = drag.root(v_flex().id("t3-inbox-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
+    const tree = drag.root(v_flex().id("inbox-root").relative().size_full().min_h(0).bg(t.chrome).text_size(13)
       .on_size_change((size) => { this.height = size.height / zoom; this.width = size.width / zoom; }))
       .child(top).child(list);
     const ghost = drag.ghost(draw);

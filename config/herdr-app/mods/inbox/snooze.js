@@ -7,11 +7,12 @@ import { glow, tip } from "./tip.js";
 import { MOTION } from "./motion.js";
 import { presets } from "./snooze-presets.js";
 import { button, radiusOf } from "./button.js";
+import { ICON, button as kitButton, footer, header, segment, segments } from "./ui.js";
 
 // A custom snooze can be far off; its timer needn't be.
 export const DAY = 86400000;
 // Base UI's collision padding, and the Snooze menu's width. shortcut: the width is the presets' widest as drawn, not measured; measure it if presets become editable.
-const NAP_MENU_MARGIN = 5, NAP_MENU_W = 180;
+const NAP_MENU_MARGIN = 5, NAP_MENU_W = 210;
 
 // T3's Custom snooze: when a date and time or a duration wakes, or null for a time that doesn't exist or has passed.
 function customWake({ mode, date, time, amount, unit }, now) {
@@ -50,14 +51,18 @@ export function initCustom(view, cx) {
   view.dayKeys = cx.focus_handle();
   view.dayAt = null;
   view.error = null;
-  const field = (placeholder, value) => {
+  const field = (name, placeholder, value) => {
     const input = InputState.new({ placeholder, value });
     input.on("change", (_e, cx) => { view.error = null; cx.notify(); });
     input.on("submit", (_e, cx) => { submitCustom(view); cx.notify(); });
+    // An input can't be asked whether it has the keyboard: its field's border shows it.
+    input.on("focus", (_e, cx) => { view.typing = name; cx.notify(); });
+    input.on("blur", (_e, cx) => { if (view.typing === name) view.typing = null; cx.notify(); });
     return input;
   };
-  view.time = field("HH:MM", `${pad(soon.getHours())}:${pad(soon.getMinutes())}`);
-  view.amount = field("2", "2");
+  view.typing = null;
+  view.time = field("time", "HH:MM", `${pad(soon.getHours())}:${pad(soon.getMinutes())}`);
+  view.amount = field("amount", "2", "2");
   // A number field, as T3's: its steppers count by 1 and stop at 0.
   view.amount.set_min(0);
   view.time.focus();
@@ -71,7 +76,7 @@ function submitCustom(view) {
   }
   closeOverlay(props().overlay);
   // Opened from the tab bar's breadcrumb, the answer goes there (`answer`), as the Inbox may not be running.
-  run(`${props().answer ?? "t3-inbox.custom-snooze"}:${props().customSnooze}:${at}`);
+  run(`${props().answer ?? "inbox.custom-snooze"}:${props().customSnooze}:${at}`);
 }
 
 // A month to pick a day from; days gone by can't be picked. The kit has no calendar of its own.
@@ -80,7 +85,7 @@ function calendar(view, t) {
   const now = new Date(Date.now()), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const pick = (d) => { view.date = d; view.calendarOpen = false; view.error = null; };
-  const turn = (id, glyph, label, by) => stop(view, t, id, button(t, id, { icon: `mods/t3-inbox/icons/chevron-${glyph}.svg`, label, size: "default", surface: "card", hot: view.hot === id })
+  const turn = (id, glyph, label, by) => stop(view, t, id, button(t, id, { icon: `mods/inbox/icons/chevron-${glyph}.svg`, label, size: "default", surface: "card", hot: view.hot === id })
     .on_hover(glow(view, id)).on_click((_e, cx) => { view.month = new Date(y, m + by, 1); cx.notify(); }), radiusOf("default"));
   const day = (d) => {
     const past = d.getTime() < today, on = same(d, view.date), id = `day-${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
@@ -95,9 +100,9 @@ function calendar(view, t) {
   };
   const weeks = Array.from({ length: 6 }, (_, w) => h_flex().children(Array.from({ length: 7 }, (_, i) => day(new Date(y, m, 1 - lead + w * 7 + i)))));
   // One stop for the month's days, as T3's: the panel holds the keyboard and the arrows walk them, the month following.
-  return v_flex().id("custom-calendar").mt(4).p(8).rounded(12).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
+  return v_flex().id("custom-calendar").mt(4).p(8).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13)
     .track_focus(view.dayKeys).key_context("InboxCalendar")
-    .on_action("t3_inbox_day_pick", (_e, cx) => {
+    .on_action("inbox_day_pick", (_e, cx) => {
       const by = { "month-back": -1, "month-on": 1 }[onStop(view)];
       if (by) view.month = new Date(y, m + by, 1);
       else pick(view.dayAt ?? view.date);
@@ -118,27 +123,26 @@ function calendar(view, t) {
       .child(turn("month-back", "left", "Previous month", -1))
       .child(div().flex_1().text_center().font_medium().text_color(t.foreground).child(`${MONTHS[m]} ${y}`))
       .child(turn("month-on", "right", "Next month", 1)))
-    .child(h_flex().children(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((w) => h_flex().size(36).items_center().justify_center().text_size(12).font_medium().text_color(t.dim).child(w))))
+    .child(h_flex().children(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((w) => h_flex().size(36).items_center().justify_center().text_size(11).font_semibold().text_color(t.dim).child(w))))
     .children(weeks);
 }
 
 export function customView(view) {
   const t = theme(), done = () => closeOverlay(props().overlay);
-  const label = (text) => div().text_size(14).line_height("16px").font_medium().text_color(t.foreground).child(text);
-  // 11 and T3's 1px border, as its controls count their padding.
-  const input = (state) => h_flex().h(32).px(11).rounded(8).border(1).border_color(t.border).bg(t.input).items_center()
-    .child(Input.new(state).flex_1().h_full().text_size(14).text_color(t.foreground));
-  const choice = (id, on, name, pick) => stop(view, t, id, h_flex().id(id).h(24).flex_1().px(10).rounded(6).items_center().justify_center().text_size(12).font_medium()
-    .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
+  const label = (text) => div().text_size(11.5).text_color(t.muted).child(text);
+  // The other mods' fields: 32 tall, rounded 7, an accent border while it has the keyboard.
+  const field = (on) => h_flex().h(32).rounded(7).border(1).border_color(on ? t.accent : t.border).bg(t.background).items_center();
+  const input = (state, name) => field(view.typing === name).px(8)
+    .child(Input.new(state).flex_1().h_full().text_color(t.foreground));
+  const choice = (id, on, name, pick) => stop(view, t, id, segment(t, h_flex().id(id).flex_1(), on)
     .role("button").accessibility_label(name)
     .on_click((_e, cx) => { pick(); view.error = null; cx.notify(); }).child(name));
-  const dialogButton = (id, text, primary, act) => stop(view, t, id, button(t, id, { text, variant: primary ? "primary" : "outline", size: "default", surface: "card" })
-    .cursor_pointer().on_click(act), radiusOf("default"));
-  // NumberInput replays these onto its own step buttons (their ids are its own); inside the frame's 1px, so 7 round.
-  // Not shared/button.js: they're the input's own halves, a hover tint of the card as button.js's.
-  const stepper = (glyph, name, side) => h_flex().h_full().px(11).flex_none().items_center().justify_center().cursor_pointer()
-    .when(side === "l", (el) => el.rounded_l(7)).when(side === "r", (el) => el.rounded_r(7)).hover((s) => s.bg(t.foreground + "12"))
-    .accessibility_label(name).child(svg(`mods/t3-inbox/icons/${glyph}.svg`).size(16).flex_none().text_color(t.muted));
+  const dialogButton = (id, text, kind, act, key) => stop(view, t, id, kitButton(t, id, text, act, { kind, key }), 8);
+  // NumberInput replays these onto its own step buttons (their ids are its own); inside the frame's 1px, so 6 round.
+  // Not button.js: they're the input's own halves, a hover tint as the rows'.
+  const stepper = (glyph, name, side) => h_flex().h_full().px(10).flex_none().items_center().justify_center().cursor_pointer()
+    .when(side === "l", (el) => el.rounded_l(6)).when(side === "r", (el) => el.rounded_r(6)).hover((s) => s.bg(t.hover))
+    .accessibility_label(name).child(svg(`mods/inbox/icons/${glyph}.svg`).size(14).flex_none().text_color(t.muted));
   // T3's unit Select, on the kit's: it owns Esc and ↑/↓/Enter opening; the highlight, the pick and a press elsewhere are ours.
   // The trigger is drawn as the date's, the list under it, the chosen one shaded.
   const zoom = Number(settings()?.zoom) || 1;
@@ -152,7 +156,7 @@ export function customView(view) {
     showUnits(false);
     view.unitFocus.focus();
   };
-  const unitTrigger = stop(view, t, "custom-unit-button", h_flex().id("custom-unit-button").w_full().h(32).px(11).gap(8).rounded(8).border(1).border_color(t.border).bg(t.input).items_center().cursor_pointer()
+  const unitTrigger = stop(view, t, "custom-unit-button", field(view.unitOpen).id("custom-unit-button").w_full().px(8).gap(6).cursor_pointer().hover((s) => s.border_color(t.accent))
     .on_hover((on) => { view.overUnit = on; })
     .on_size_change((size) => { view.unitW = size.width / zoom; })
     .on_click((_e, cx) => {
@@ -161,8 +165,8 @@ export function customView(view) {
       cx.notify();
     })
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(UNITS.find(([u]) => u === view.unit)[1]))
-    .child(svg("mods/t3-inbox/icons/chevron-down.svg").size(14).mr(-4).flex_none().text_color(t.muted).opacity(0.7)), 8, { handle: view.unitFocus });
-  const unitList = v_flex().id("custom-unit-list").w(view.unitW ?? 161).mt(4).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+    .child(svg("mods/inbox/icons/chevron-down.svg").size(14).flex_none().text_color(t.muted)), 7, { handle: view.unitFocus });
+  const unitList = v_flex().id("custom-unit-list").w(view.unitW ?? 161).mt(4).p(5).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(12.8)
     .track_focus(view.unitKeys)
     // The trigger's own click toggles, so a press on it isn't "elsewhere".
     .on_mouse_down_out((_e, cx) => { if (!view.overUnit) { showUnits(false); cx.notify(); } })
@@ -176,7 +180,7 @@ export function customView(view) {
       cx.stop_propagation();
       cx.notify();
     })
-    .children(UNITS.map(([u, name], i) => h_flex().id(`unit-${u}`).h(28).px(8).flex_none().items_center().rounded(4).text_color(t.foreground)
+    .children(UNITS.map(([u, name], i) => h_flex().id(`unit-${u}`).h(31).px(8).gap(9).flex_none().items_center().rounded(7).text_color(t.foreground)
       .when(view.unit === u, (row) => row.bg(t.selected)).when(view.unit !== u && view.unitAt === i, (row) => row.bg(t.hover))
       .when(view.unitAt === i, (row) => row.aria_active_descendant())
       .on_hover((on, cx) => { if (on && view.unitAt !== i) { view.unitAt = i; cx.notify(); } })
@@ -196,40 +200,36 @@ export function customView(view) {
               view.dayAt = null;
               view.month = new Date(view.date.getFullYear(), view.date.getMonth(), 1);
               // Enter and Space are the Popover's, which would only close it: a binding of ours, deeper in, comes first (as the snooze menu's).
-              cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "t3_inbox_day_pick", context: "InboxCalendar" })));
+              cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "inbox_day_pick", context: "InboxCalendar" })));
             }
             cx.notify();
           })
-          .trigger(stop(view, t, "custom-date-button", h_flex().id("custom-date-button").h(32).px(11).gap(8).rounded(8).border(1).border_color(t.border).bg(t.input).items_center().cursor_pointer()
+          .trigger(stop(view, t, "custom-date-button", field(view.calendarOpen).id("custom-date-button").px(8).gap(6).cursor_pointer().hover((s) => s.border_color(t.accent))
             .role("button").accessibility_label("Choose snooze date")
             .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`${MONTHS[view.date.getMonth()].slice(0, 3)} ${view.date.getDate()}, ${view.date.getFullYear()}`))
-            .child(svg("mods/t3-inbox/icons/calendar.svg").size(16).mr(-2).flex_none().text_color(t.muted)), 8))
+            .child(svg("mods/inbox/icons/calendar.svg").size(14).flex_none().text_color(t.muted)), 7))
           .when(view.calendarOpen, (el) => el.content(calendar(view, t)))))
-      .child(v_flex().flex_1().min_w(0).gap(8).child(label("Time")).child(input(view.time)))
+      .child(v_flex().flex_1().min_w(0).gap(6).child(label("Time")).child(input(view.time, "time")))
     : h_flex().gap(12)
-      // As T3's NumberField: − and + either side of the amount, in the frame the other fields have.
-      .child(v_flex().flex_1().min_w(0).gap(8).child(label("Snooze for"))
-        .child(NumberInput.new(view.amount).h(32).rounded(8).border(1).border_color(t.border).bg(t.input).text_size(14).text_color(t.foreground)
+      // − and + either side of the amount, in the frame the other fields have.
+      .child(v_flex().flex_1().min_w(0).gap(6).child(label("Snooze for"))
+        .child(NumberInput.new(view.amount).h(32).rounded(7).border(1).border_color(view.typing === "amount" ? t.accent : t.border).bg(t.background).text_color(t.foreground)
           .decrement_button(stepper("minus", "Decrease duration", "l"))
           .increment_button(stepper("plus", "Increase duration", "r"))))
-      .child(v_flex().flex_1().min_w(0).gap(8).child(label("Unit")).child(unit));
-  // T3's dialog: its header, panel and footer, each with its own padding, in a frame drawn here for T3's 16px corners (Herdr's own is its size).
-  return focusRoot(view, v_flex().id("custom-snooze").w_full().rounded(16).border(1).border_color(t.border).bg(t.popover).shadow_xl().text_size(14)
-    .child(v_flex().flex_none().p(24).pb(12).gap(8)
-      .child(h_flex().items_center()
-        .child(div().flex_1().text_size(20).line_height(1.375).font_semibold().text_color(t.foreground).child("Custom snooze"))
-        .child(div().text_size(12).text_color(t.dim).child("Esc")))
-      .child(div().line_height("20px").text_color(t.muted).child("Choose when snoozed agents return to your inbox.")))
-    .child(v_flex().flex_none().px(24).pt(4).pb(24).gap(16)
-      // T3's segmented group: the track and 2 around its toggles.
-      .child(h_flex().gap(2).p(2).rounded(8).bg(t.input)
+      .child(v_flex().flex_1().min_w(0).gap(6).child(label("Unit")).child(unit));
+  // The kit's dialog in Herdr's frame: header, body, then a footer of buttons.
+  return focusRoot(view, v_flex().id("custom-snooze").w_full().bg(t.popover).text_size(13).text_color(t.foreground)
+    .child(header(t, { id: "custom", icon: ICON("clock"), title: "Custom snooze", subtitle: "Choose when snoozed agents return to your inbox.", close: done }))
+    .child(v_flex().flex_none().px(20).py(16).gap(16)
+      .child(segments(t)
         .child(choice("mode-date", view.mode === "date", "Date and time", () => { view.mode = "date"; view.time.focus(); }))
         .child(choice("mode-duration", view.mode === "duration", "Duration", () => { view.mode = "duration"; view.amount.focus(); })))
       .child(when)
-      .when(Boolean(view.error), (el) => el.child(div().id("custom-error").role("alert").line_height("20px").text_color(t.blocked).child(view.error))))
-    .child(h_flex().flex_none().px(24).py(16).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
-      .child(dialogButton("custom-cancel", "Cancel", false, done))
-      .child(dialogButton("custom-submit", "Snooze", true, (_e, cx) => { submitCustom(view); cx.notify(); }))));
+      .when(Boolean(view.error), (el) => el.child(div().id("custom-error").role("alert").text_size(12.5).text_color(t.blocked).child(view.error))))
+    .child(footer(t, { id: "custom", actions: [
+      dialogButton("custom-cancel", "Cancel", "", done, "Esc"),
+      dialogButton("custom-submit", "Snooze", "primary", (cx) => { submitCustom(view); cx.notify(); }, "↵"),
+    ] })));
 }
 
 export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) {
@@ -245,22 +245,22 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
       if (open) { view.napShown = false; cx.timer.after(16, (cx) => { view.napShown = true; cx.notify(); }); }
       // Enter and Space are the Popover's, which would only close it: a binding of ours, deeper in, comes first.
       // On each open, as win98's menu binds: a reload of keys.json clears the keymap.
-      if (open) cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "t3_inbox_snooze_pick", context: "InboxSnoozeMenu" })));
+      if (open) cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "inbox_snooze_pick", context: "InboxSnoozeMenu" })));
       cx.notify();
     })
     .trigger(h_flex().id(napId).h(20).px(6).flex_none().items_center().justify_center().rounded(6)
       .opacity(napOffer ? 1 : 0).transition("opacity", MOTION).on_hover(glow(view, napId))
       .on_mouse_down("left", (e) => { view.napRight = e.bounds ? (e.bounds.x + e.bounds.width) / zoom : null; })
       .role("button").accessibility_label("Snooze agent")
-      .child(svg("mods/t3-inbox/icons/clock.svg").size(12).flex_none().text_color(menu ? t.foreground : lit(napId, t.muted)))
+      .child(svg("mods/inbox/icons/clock.svg").size(12).flex_none().text_color(menu ? t.foreground : lit(napId, t.muted)))
       .when(napOffer, (el) => stop(view, t, napId, el, 6)))
     .when(menu, (el) => {
       const choices = [...presets(now), { label: "Custom…", custom: true }];
-      // Sized as T3's menu: as wide as its rows, 160px at least. Nothing lit until the pointer or a key gets there.
-      return el.content(v_flex().id(`snooze-panel-${a.address}`).min_w(160).mt(4).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
+      // As the other mods' popup menus (space-menu): as wide as its rows, 160px at least. Nothing lit until the pointer or a key gets there.
+      return el.content(v_flex().id(`snooze-panel-${a.address}`).min_w(160).mt(4).p(5).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(12.8)
         .opacity(view.napShown === false ? 0 : 1).transition("opacity", MOTION)
         .track_focus(view.napKeys).key_context("InboxSnoozeMenu")
-        .on_action("t3_inbox_snooze_pick", (_e, cx) => {
+        .on_action("inbox_snooze_pick", (_e, cx) => {
           if (choices[view.napAt]) pick(a, choices[view.napAt], cx);
           cx.notify();
         })
@@ -272,8 +272,8 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
           cx.notify();
         })
         .children(choices.flatMap((p, i) => [
-          ...(p.custom ? [div().h(1).mx(8).my(4).flex_none().bg(t.border)] : []),
-          h_flex().id(`snooze-${i}-${a.address}`).h(28).px(8).gap(8).flex_none().items_center().rounded(4)
+          ...(p.custom ? [div().mx(7).my(4).h(1).flex_none().bg(t.border)] : []),
+          h_flex().id(`snooze-${i}-${a.address}`).h(31).px(8).gap(9).flex_none().items_center().rounded(7)
             .when(i === view.napAt, (row) => row.bg(t.selected))
             .on_hover((on, cx) => {
               const at = on ? i : view.napAt === i ? -1 : view.napAt;
@@ -285,8 +285,9 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
               pick(a, p, cx);
               cx.notify();
             })
+            .child(svg(`mods/inbox/icons/${p.custom ? "calendar" : "clock"}.svg`).size(14).flex_none().text_color(t.muted))
             .child(div().flex_none().text_color(t.foreground).child(p.label))
-            .when(Boolean(p.when), (row) => row.child(div().flex_none().ml_auto().text_size(12).font_medium().text_color(t.dim).child(p.when))),
+            .when(Boolean(p.when), (row) => row.child(div().flex_none().ml_auto().pl(12).text_size(11.5).text_color(t.dim).child(p.when))),
         ])));
     }), { delay, off: menu });
 }

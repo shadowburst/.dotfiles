@@ -122,7 +122,7 @@ export function dialogLayout(terminal) {
         terminal ? { id: "shells-shell", type: "block", padding: [6, 10], content: { terminal } } : part("output"),
       ] },
     ] },
-    part("footer", 60),
+    part("footer", 52),
   ] };
 }
 
@@ -186,6 +186,7 @@ export function closeShells() {
   setShared("shells.overlay", null);
   setShared("shells.shown", null);
   setShared("shells.ended", null);
+  setShared("shells.help", null);
   if (id) closeOverlay(id);
   return tidyViewers();
 }

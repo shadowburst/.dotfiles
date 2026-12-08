@@ -141,7 +141,7 @@ export default class Tabs extends View {
     // Most urgent first, as in Spaces: needs the person, finished, working.
     const state = (id, working, blocked = 0) => {
       const ended = shared(`${id}.ended`);
-      const words = [blocked && `${blocked} needs input`, ended && { done: "Finished", blocked: "Failed" }[ended], working && `${working} working`];
+      const words = [blocked && `${blocked} needs you`, ended && { done: "Done", blocked: "Failed" }[ended], working && `${working} working`];
       return { status: blocked ? "blocked" : ended ?? (working ? "working" : null), words: words.filter(Boolean).join(" · ") };
     };
     const modButton = (id, label, icon, { status, words }) => h_flex().id(id).h(26).px(8).gap(5).flex_none().items_center().rounded(6)

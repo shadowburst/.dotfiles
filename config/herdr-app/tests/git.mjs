@@ -154,8 +154,14 @@ await project.link((name) => ({
   "gpui-kit": kit, "gpui-base": base, herdr, buffer: module({ Buffer }), crypto: module({ createHash }),
   "fs/promises": module({ exists: () => false, mkdir() {}, writeFile() {} }),
 })[name]);
+// The dialog kit, one copy per mod (tests/ui.mjs keeps them the same).
+const uiKit = async (mod) => {
+  const ui = new vm.SourceTextModule(await readFile(new URL(`../mods/${mod}/ui.js`, import.meta.url), "utf8"), { context });
+  await ui.link((name) => ({ "gpui-kit": kit, "gpui-base": base })[name]);
+  return ui;
+};
 const main = new vm.SourceTextModule(await readFile(new URL("../mods/git/main.js", import.meta.url), "utf8"), { context });
-await main.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project })[name]);
+await main.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project, "./ui.js": await uiKit("git") })[name]);
 await main.evaluate();
 
 async function launch(prompt = "", remote = "", machine = null) {
@@ -1591,7 +1597,7 @@ await shellsChildren.link(() => herdr);
 const shellsData = new vm.SourceTextModule(await readFile(new URL("../mods/shells/data.js", import.meta.url), "utf8"), { context });
 await shellsData.link((name) => ({ herdr, "./children.js": shellsChildren })[name]);
 const shellsMod = new vm.SourceTextModule(await readFile(new URL("../mods/shells/main.js", import.meta.url), "utf8"), { context });
-await shellsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": shellsData, "./children.js": shellsChildren })[name]);
+await shellsMod.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": shellsData, "./children.js": shellsChildren, "./ui.js": await uiKit("shells") })[name]);
 await shellsMod.evaluate();
 const tabsMod = new vm.SourceTextModule(await readFile(new URL("../mods/tabs-tasks/main.js", import.meta.url), "utf8"), { context });
 await tabsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr })[name]);
@@ -1670,7 +1676,7 @@ assert.equal(taskNotices.length, 4);
   text.length = 0;
   list.render(cx);
   assert(text.some((l) => /fix\/existing/.test(l)) && !text.some((l) => /naming the branch/.test(l)));
-  assert(text.includes("failed"), "Do not label a failed process as finished");
+  assert(text.includes("Failed"), "Do not label a failed process as finished");
   const log = await shellsData.namespace.output({ address: "short", labels: { "task.log": "/private/setup.log" } });
   assert.equal(log, "Saved setup output", "Keep setup logs separate from the coding agent's screen");
   testProps = undefined;

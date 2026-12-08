@@ -1,5 +1,5 @@
 // Use the project's favicon first, then the Spaces sidebar's mark.
-// Herdr isolates mod imports. Keep this file identical in spaces-pr, t3-inbox and git.
+// Herdr isolates mod imports. Keep this file identical in spaces-pr, inbox and git.
 import { image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { exec, readTextFile, appHome, shared, setShared, spaces, panes } from "herdr";
