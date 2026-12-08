@@ -218,11 +218,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795886635,
-        "narHash": "sha256-JURmJ1xH/3lnITRgDYFECftwpIyAl86oHIeEPxM388U=",
+        "lastModified": 1796682682,
+        "narHash": "sha256-LJtpmKRyOzqT5JjszFyGIAIJbe9GzvWuN0aX/baIThA=",
         "owner": "lerd-env",
         "repo": "lerd-nixos",
-        "rev": "eb864ade595d008180ff74e1677549b269298191",
+        "rev": "77178dce332bbc2f3fc598f7ebec643660861984",
         "type": "github"
       },
       "original": {
