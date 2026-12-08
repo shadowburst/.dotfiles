@@ -111,7 +111,7 @@ export default class Usage extends View {
 
   account(row, base, t) {
     const snapshot = row.entry?.snapshot;
-    const about = [snapshot?.plan, snapshot?.email ? usage.maskEmail(snapshot.email) : null, `via ${row.account.sources.join(", ")}`]
+    const about = [snapshot?.plan, snapshot?.email ? usage.maskEmail(snapshot.email) : null]
       .filter(Boolean).join(" · ");
     const status = row.loading
       ? div().text_color(t.dim).child("Checking…")
