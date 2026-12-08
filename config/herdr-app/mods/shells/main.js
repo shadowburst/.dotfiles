@@ -14,16 +14,17 @@
 // ready worktrees and ends unused viewers.
 //
 // Keys in the list: j/k or arrows select, g/G or Home/End go to the ends, ↵ types in the shell (click the list to come back),
-// t keeps it as a tab, x stops it (twice), d dismisses a finished one, ? shows every key, Esc closes.
+// t keeps it as a tab, x stops it (twice), d dismisses a finished one, / filters, ? shows every key, Esc closes.
+// In the filter: arrows (or Ctrl-j/k, Ctrl-n/p) select, ↵ goes back to the list, Esc clears it.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { closeOverlay, focused, hc, notify, props, run, setShared, shared, spaces, terminals, settings, theme } from "herdr";
 import {
   SECTIONS, ago, closeShells, dismiss, folder, openShells, output, placeTask, prune, sections, selected, shells, startViewer, terminalOf, tidyViewers, where,
 } from "./data.js";
 import { pollChildren } from "./children.js";
-import { ICON, STATES, alpha, badge, button, empty, footer, header, keyList, loading } from "./ui.js";
+import { ICON, STATES, alpha, badge, button, cardBar, empty, footer, header, keyList, loading, search } from "./ui.js";
 
 const WORD = { ...STATES, failed: "Failed", running: "Running", ready: "Ready", finished: "Done" };
 const HELP = [{ id: "list", title: "Shells", rows: [
@@ -33,8 +34,14 @@ const HELP = [{ id: "list", title: "Shells", rows: [
   ["t", "Keep the shell as a tab"],
   ["x x", "Stop the shell"],
   ["d", "Dismiss a finished shell"],
+  ["/", "Filter the shells"],
   ["?", "Show or hide every key"],
-  ["Esc", "Close"],
+  ["Esc", "Clear the filter, else close"],
+] }, { id: "filter", title: "Filter", rows: [
+  ["↓ ↑", "Select the next or previous shell"],
+  ["Ctrl-j Ctrl-k", "Select the next or previous shell"],
+  ["↵", "Go back to the list"],
+  ["Esc", "Clear the filter"],
 ] }];
 const help = () => Boolean(shared("shells.help"));
 const showHelp = (on) => setShared("shells.help", on);
@@ -46,6 +53,15 @@ function icon(s, size, color) {
   const p = s?.program;
   if (p?.icon && s.kind === "agent") return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
   return svg(ICON(s?.kind === "task" ? "layers" : "terminal")).size(size).flex_none().text_color(color);
+}
+
+// The filter is shared state: showing another shell opens a new dialog, with a new list.
+const query = () => (shared("shells.filter") ?? "").trim().toLowerCase();
+// Each word of the query is in the shell's name, kind, model, branch, folder or address.
+function matches(s, q) {
+  if (!q) return true;
+  const text = [s.name, s.kind, s.tag, s.program?.name, s.labels?.["task.branch"], folder(s.cwd), s.address].filter(Boolean).join(" ").toLowerCase();
+  return q.split(/\s+/).every((word) => text.includes(word));
 }
 
 const message = () => shared("shells.message") ?? null;
@@ -75,7 +91,21 @@ export default class Shells extends View {
       this.scroll = ScrollHandle.new();
       this.armed = null; // the shell that a second x stops
       setShared("shells.overlay", props().overlay);
-      cx.timer.after(50, () => this.handle.focus());
+      this.filter = InputState.new({ placeholder: "Filter shells", value: shared("shells.filter") ?? "" });
+      this.filter.on("change", (_e, cx) => {
+        setShared("shells.filter", this.filter.value());
+        this.scroll.scroll_to_item(0);
+        cx.notify();
+      });
+      this.filter.on("focus", (_e, cx) => { this.filtering(true); cx.notify(); });
+      cx.bind_keys([
+        ...["down", "ctrl-j", "ctrl-n"].map((keystroke) => ({ keystroke, action: "shells_down", context: "ShellsFilter > Input" })),
+        ...["up", "ctrl-k", "ctrl-p"].map((keystroke) => ({ keystroke, action: "shells_up", context: "ShellsFilter > Input" })),
+        { keystroke: "enter", action: "shells_enter", context: "ShellsFilter > Input" },
+        { keystroke: "escape", action: "shells_escape", context: "ShellsFilter > Input" },
+      ]);
+      // A new dialog (another shell shown) gives the keyboard back to where it was.
+      cx.timer.after(50, () => (shared("shells.filtering") ? this.filter.focus() : this.handle.focus()));
       this.warm(cx);
     }
     if (this.part === "output") this.load(cx);
@@ -172,7 +202,8 @@ export default class Shells extends View {
   // ---------------------------------------------------------------- the list
 
   visible() {
-    const groups = sections(shells(), where()), collapsed = shared("shells.collapsed") ?? {};
+    const q = query();
+    const groups = sections(shells().filter((s) => matches(s, q)), where()), collapsed = shared("shells.collapsed") ?? {};
     return SECTIONS.flatMap(([id]) => (collapsed[id] ? [] : groups[id]));
   }
 
@@ -201,6 +232,27 @@ export default class Shells extends View {
     const collapsed = { ...(shared("shells.collapsed") ?? {}) };
     collapsed[id] = !collapsed[id];
     setShared("shells.collapsed", collapsed);
+    cx.notify();
+  }
+
+  // ---------------------------------------------------------------- the filter
+
+  filtering(on) {
+    if (Boolean(shared("shells.filtering")) !== on) setShared("shells.filtering", on);
+  }
+
+  startFilter() {
+    this.filtering(true);
+    this.filter.focus();
+  }
+
+  // ↵ keeps the filter, Esc clears it. Either way the list gets the keyboard, on a shell it shows.
+  stopFilter(clear, cx) {
+    this.filtering(false);
+    if (clear) { this.filter.set_value(""); setShared("shells.filter", null); }
+    this.handle.focus();
+    const list = this.visible();
+    if (list.length && !list.some((s) => s.key === shared("shells.selected"))) this.select(list[0].key, cx);
     cx.notify();
   }
 
@@ -249,7 +301,8 @@ export default class Shells extends View {
     if (["G", "end"].includes(key)) return this.move(Infinity, cx);
     if (key === "enter") return this.type();
     if (key === "?") return showHelp(!help());
-    if (key === "escape") return help() ? showHelp(false) : closeShells();
+    if (key === "/" && !help()) return this.startFilter();
+    if (key === "escape") return help() ? showHelp(false) : query() ? this.stopFilter(true, cx) : closeShells();
     if (key === "t") return this.keep();
     if (key === "x") return this.stop(cx);
     if (key === "d") return this.dismiss(cx);
@@ -262,8 +315,9 @@ export default class Shells extends View {
     if (!["header", "list", "bar", "output", "footer"].includes(this.part)) return div();
     const box = v_flex().size_full().min_w(0).text_size(13).text_color(t.foreground);
     if (this.part === "header") return box.bg(t.popover).child(this.header(t));
-    if (this.part === "list") return box.bg(t.popover).child(this.list(t));
-    if (this.part === "bar") return box.child(this.bar(t));
+    // The list's card (data.js dialogLayout) paints the background.
+    if (this.part === "list") return box.child(this.list(t));
+    if (this.part === "bar") return box.border_b(1).border_color(t.border).child(this.bar(t));
     if (this.part === "output") return box.child(this.output(t));
     return box.bg(t.popover).child(this.footer(t));
   }
@@ -279,7 +333,8 @@ export default class Shells extends View {
   }
 
   list(t) {
-    const groups = sections(shells(), where()), collapsed = shared("shells.collapsed") ?? {};
+    const q = query();
+    const groups = sections(shells().filter((s) => matches(s, q)), where()), collapsed = shared("shells.collapsed") ?? {};
     const sel = shared("shells.selected"), now = Date.now();
     const rows = [];
     this.index = new Map(); // a shell's place among the rows, section headings included
@@ -292,7 +347,7 @@ export default class Shells extends View {
         .child(div().flex_1().child(label))
         .child(div().text_color(t.dim).font_normal().child(String(items.length))));
       if (collapsed[id]) continue;
-      if (!items.length) rows.push(div().flex_none().h(28).pl(30).text_size(12).text_color(t.dim).child("Nothing runs here."));
+      if (!items.length) rows.push(div().flex_none().h(28).pl(30).text_size(12).text_color(t.dim).child(q ? "No shell matches." : "Nothing runs here."));
       for (const s of items) {
         this.index.set(s.key, rows.length);
         rows.push(this.row(s, s.key === sel, t, id === "everywhere", now));
@@ -300,10 +355,20 @@ export default class Shells extends View {
     }
     const keys = v_flex().id("shells-list").key_context("Shells").track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
-      .on_mouse_down("left", () => this.handle.focus())
-      .size_full().pr(8);
-    if (help()) return keys.child(keyList(t, "shells-keys", HELP, "list"));
-    return keys.gap(2).overflow_y_scrollbar().track_scroll(this.scroll).children(rows);
+      .on_mouse_down("left", () => { this.filtering(false); this.handle.focus(); })
+      .flex_1().min_h(0).p(6);
+    // The search box sits in the card's bar as a row sits in the list: 6 px from the card's
+    // edges, 10 px inner padding, 8 px corners. 32 px high, so the bar is 44 px like the shell's.
+    const filter = search(t, Input.new(this.filter).flex_1().h(30).text_color(t.foreground), { on: Boolean(shared("shells.filtering")), hint: "/" })
+      .key_context("ShellsFilter").flex_1().h(32);
+    return v_flex().size_full()
+      .on_action("shells_down", (_e, cx) => this.move(1, cx))
+      .on_action("shells_up", (_e, cx) => this.move(-1, cx))
+      .on_action("shells_enter", (_e, cx) => this.stopFilter(false, cx))
+      .on_action("shells_escape", (_e, cx) => this.stopFilter(true, cx))
+      .child(cardBar(t).px(6).child(filter))
+      .child(help() ? keys.child(keyList(t, "shells-keys", HELP, "list"))
+        : keys.gap(2).overflow_y_scrollbar().track_scroll(this.scroll).children(rows));
   }
 
   row(s, on, t, elsewhere, now) {

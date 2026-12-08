@@ -26,7 +26,7 @@
 // Choices open with Enter, Space or an arrow; Up/Down select, Enter confirms.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, h_resizable, resizable_panel, Button, Combobox, Input, InputState, Popup, Scrollbar, Textarea, TextareaState, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
+import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, Scrollbar, Textarea, TextareaState, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { closeOverlay, focused, panes, props, run, settings, spaces, theme } from "herdr";
 import { placeOf, projectMark } from "./project.js";
 import {
@@ -1469,9 +1469,14 @@ export default class Worktrees extends View {
         })
         .size_full())
       .child(Scrollbar.vertical("wt-rows").absolute().inset_0());
-    const left = v_flex().w_full().h_full().pr(8).gap(10).child(filter)
-      .child(rows.length ? list : v_flex().flex_1().min_h(0)
-        .child(this.rows.length ? empty(t, "No branch matches.", ICON("search")) : this.rowsLoaded ? empty(t, "No branches yet.", ICON("git-branch")) : loading(t, "Reading the branches…")));
+    // Two cards side by side. Not h_resizable: its drag handle draws a line between them.
+    const listBody = rows.length ? list : v_flex().flex_1().min_h(0)
+      .child(this.rows.length ? empty(t, "No branch matches.", ICON("search")) : this.rowsLoaded ? empty(t, "No branches yet.", ICON("git-branch")) : loading(t, "Reading the branches…"));
+    // The search box sits in the card's bar as a row sits in the list: 6 px from the card's
+    // edges, 10 px inner padding, 8 px corners. 32 px high, so the bar stays 44 px like the preview's.
+    const left = card(t).flex_none().w(390).h_full()
+      .child(cardBar(t).px(6).child(filter.flex_1().h(32)))
+      .child(v_flex().flex_1().min_h(0).p(6).child(listBody));
 
     const r = this.current();
     const sel = this.previewFiles();
@@ -1480,7 +1485,7 @@ export default class Worktrees extends View {
         .on_click((_e, cx) => this.setPreview(i, cx))
         .child(m[0].toUpperCase() + m.slice(1))));
     const code = this.preview === 0 ? this.graph.render(t) : this.filesView(r, sel, t, mono);
-    const preview = card(t).flex_1().min_w(0).h_full().ml(8)
+    const preview = card(t).flex_1().min_w(0).h_full()
       .child(cardBar(t)
         .child(tabs)
         .child(div().flex_1())
@@ -1490,9 +1495,7 @@ export default class Worktrees extends View {
         .child(div().flex_none().text_size(12).text_color(t.muted).child(LABELS.diffbase))
         .child(div().flex_1().min_w(0).max_w(320).child(this.choiceView("diffbase", this.dropdown === "diffbase", t)))))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6).child(code));
-    return h_resizable("wt-list-preview").size_full()
-      .child(resizable_panel().size(390).size_range(250).child(left))
-      .child(resizable_panel().size_range(360).child(preview));
+    return h_flex().size_full().min_h(0).gap(12).child(left).child(preview);
   }
 
   // The Diff or Changes file list (see previewItems), or a spinner or a note.
@@ -1758,18 +1761,16 @@ export default class Worktrees extends View {
       .child(this.note(t, [why, t.blocked]));
     // The commit's content: the same list as the Changes tab, beside the message.
     const sel = this.previewFiles();
-    const files = card(t).flex_1().min_w(0).h_full().ml(8)
+    const files = card(t).flex_1().min_w(0).h_full()
       .child(cardBar(t)
         .child(div().flex_1().font_medium().text_size(12.5).child("Changes to commit"))
         .when(this.previewHandle.is_focused(), (el) => el.child(div().text_size(11).text_color(t.dim).child("j/k move · ↵ open · Tab message"))))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6)
         .child(this.filesView(r, sel, t, settings().font_family ?? "JetBrains Mono")));
-    const left = v_flex().w_full().h_full().pr(8).gap(12)
+    const left = card(t).flex_none().w(420).h_full().gap(12).p(10)
       .child(this.rowCard(t, ui, r))
       .child(box)
       .when(this.out.length > 0, (el) => el.child(div().flex_none().h(140).child(this.outView(t))));
-    return h_resizable("wt-commit").size_full()
-      .child(resizable_panel().size(420).size_range(320).child(left))
-      .child(resizable_panel().size_range(360).child(files));
+    return h_flex().size_full().min_h(0).gap(12).child(left).child(files);
   }
 }

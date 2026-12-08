@@ -113,12 +113,14 @@ export const selected = () => shells().find((s) => s.key === shared("shells.sele
 // itself is a terminal block, so it takes the keyboard and the mouse as in a pane.
 export function dialogLayout(terminal) {
   const part = (name, size) => ({ type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: MOD, props: { part: name } } });
+  // Each column is a card (as ui.js card()), with its 44 px bar: the list draws its own (the filter).
+  const card = { type: "column", radius: 10, border: { width: 1, color: "border" }, background: "background" };
   return { type: "column", background: "popover", children: [
     part("header", 60),
-    { type: "row", padding: [16, 20], gap: 8, children: [
-      { ...part("list"), size: { px: 390 }, min: 250 },
-      { type: "column", radius: 10, border: { width: 1, color: "border" }, background: "background", children: [
-        { ...part("bar", 44), border: { width: 1, color: "border" } },
+    { type: "row", padding: [16, 20], gap: 12, children: [
+      { ...card, size: { px: 390 }, min: 250, children: [part("list")] },
+      { ...card, children: [
+        part("bar", 44),
         terminal ? { id: "shells-shell", type: "block", padding: [6, 10], content: { terminal } } : part("output"),
       ] },
     ] },
@@ -187,6 +189,8 @@ export function closeShells() {
   setShared("shells.shown", null);
   setShared("shells.ended", null);
   setShared("shells.help", null);
+  setShared("shells.filter", null);
+  setShared("shells.filtering", null);
   if (id) closeOverlay(id);
   return tidyViewers();
 }

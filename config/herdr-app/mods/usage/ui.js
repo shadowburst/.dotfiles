@@ -144,7 +144,7 @@ export function empty(t, text, icon = null, { error = false } = {}) {
     .child(div().child(text));
 }
 
-// A card: what a dialog shows in a frame (a preview, an output, a terminal). Lists stay bare on the dialog.
+// A card: what a dialog shows in a frame (a list, a preview, an output, a terminal).
 export function card(t) {
   return v_flex().rounded(10).border(1).border_color(t.border).bg(t.background).overflow_hidden();
 }

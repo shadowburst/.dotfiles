@@ -1850,6 +1850,20 @@ console.log("Tasks: generic jobs, running/ready/failed states, one notification,
   assert.deepEqual(calls.filter((c) => c.command === "terminal.kill").map((c) => c.args.terminal), ["dev"]);
   press("t");
   assert.deepEqual(JSON.parse(JSON.stringify(calls.filter((c) => c.command === "terminal.keep").map((c) => c.args))), [{ terminal: "dev", place: "tab" }]);
+  // The filter: every word of it is in the shell; it stays when another shell opens a new dialog; Esc clears it.
+  const all = keyList.visible().length;
+  keyList.filter.set_value("CARGO process");
+  keyList.filter.emit("change", cx);
+  assert.deepEqual(JSON.parse(JSON.stringify(keyList.visible().map((s) => s.key))), ["grandchild"], "The filter keeps the shells that have every word, in any case");
+  const reopened = new shellsMod.namespace.default();
+  reopened.init({}, cx);
+  assert.equal(reopened.filter.value(), "CARGO process", "A new dialog keeps the filter");
+  keyList.filter.set_value("no such shell");
+  keyList.filter.emit("change", cx);
+  assert.equal(keyList.visible().length, 0);
+  press("escape");
+  assert.equal(testShared["shells.filter"], null, "Esc clears the filter before it closes the dialog");
+  assert.equal(keyList.visible().length, all);
   // An OpenCode sub-agent: the dialog opens at once, its viewer comes in once Herdr lists it,
   // and the other sub-agents' viewers start too, so that switching to them is instant.
   await settleShells();
@@ -1880,5 +1894,5 @@ console.log("Tasks: generic jobs, running/ready/failed states, one notification,
   await shellsData.namespace.closeShells();
   assert.deepEqual(hcCalls.filter((args) => args[0] === "kill").map((args) => args[1]).sort(), ["v-ses_8", "v-ses_9", "viewer"], "Closing the dialog ends every viewer, stale ones too");
   testProps = undefined; testFocus = null; testShared["shells.children"] = [];
-  console.log("Shells: tab, space and everywhere, viewers left out, old records pruned, the dialog's live terminal, reopening on an ended shell, toggle, keys, and viewers that load in the background passed.");
+  console.log("Shells: tab, space and everywhere, viewers left out, old records pruned, the dialog's live terminal, reopening on an ended shell, toggle, keys, the filter, and viewers that load in the background passed.");
 }
