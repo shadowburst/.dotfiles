@@ -55,19 +55,22 @@ assert.equal(when(local(2026, 10, 24, 9, 0), noon), "Yesterday 09:00");
 assert.equal(when(local(2026, 11, 25, 9, 0), noon), "25 Dec 09:00");
 
 // ---- the mod, with a fake Herdr ----
-let commands = [], testLayout = null;
-let files, runsList, terminalList, state, notices, calls, testProps, spaceList, outputs, sounds;
+let commands = [], view;
+let files, runsList, terminalList, state, notices, calls, testProps, spaceList, outputs, pendingOutput, sounds;
 const reset = () => {
-  files = new Map(); outputs = {}; sounds = []; runsList = {}; terminalList = []; state = {}; notices = []; calls = []; testProps = {};
+  view?.close();
+  files = new Map(); outputs = {}; pendingOutput = {}; sounds = []; runsList = {}; terminalList = []; state = {}; notices = []; calls = []; testProps = {};
   spaceList = [{ id: "s1", name: "Repo", folder: "/home/me/repo", machine: null, tabs: [] }, { id: "s2", name: "Remote", folder: "/srv", machine: "vps", tabs: [] }];
 };
 reset();
 const dir = "/home/me/.local/state/herdr-automations";
 let failWrite = 0;
 const herdr = module({
-  appHome: () => "/app", home: () => "/home/me", panes: () => [], spaces: () => spaceList, terminals: () => terminalList, focused: () => null, layout: () => testLayout,
+  appHome: () => "/app", home: () => "/home/me", panes: () => [], spaces: () => spaceList, terminals: () => terminalList,
   props: () => testProps, settings: () => ({}), theme: () => ({}), shared: (key) => state[key], setShared(key, value) { state[key] = value; },
   notify(n) { notices.push(plain(n)); }, playSound(name) { sounds.push(name); }, run(name, args) { calls.push(plain({ command: name, ...args })); }, nextCommand: () => (commands.length ? Promise.resolve(commands.shift()) : new Promise(() => {})), pickFolder: async () => null,
+  openOverlay(options) { calls.push(plain({ command: "openOverlay", ...options })); return "test-overlay"; },
+  closeOverlay(id) { calls.push({ command: "closeOverlay", id }); if (view?.overlay === id) view.close(); },
   async readTextFile(path) { return files.get(path) ?? null; },
   async writeTextFile(path, body, expected) {
     if (failWrite-- > 0) throw new Error("stale");
@@ -77,12 +80,20 @@ const herdr = module({
   async exec(command, args) {
     calls.push(plain({ command, args }));
     if (command === "python3" && args.at(-1) === "list") return { code: 0, stdout: JSON.stringify(runsList), stderr: "" };
-    if (command === "python3" && args.includes("output")) return { code: 0, stdout: JSON.stringify(outputs[args.at(-1)] ?? { answer: "", log: "" }), stderr: "" };
+    if (command === "python3" && args.includes("output")) {
+      const id = args.at(-1);
+      return { code: 0, stdout: JSON.stringify((await pendingOutput[id]) ?? outputs[id] ?? { answer: "", log: "" }), stderr: "" };
+    }
     return { code: 0, stdout: "", stderr: "" };
   },
   async hc(args) {
     calls.push(plain({ command: "hc", args }));
-    return { code: 0, stdout: JSON.stringify({ address: `t${calls.length}` }), stderr: "" };
+    const address = `t${calls.length}`;
+    if (args[0] === "run" && args.some((a) => a.startsWith("automation.agent="))) {
+      const labels = Object.fromEntries(args.filter((a) => /^automation\.(agent|run)=/.test(a)).map((a) => a.split("=")));
+      terminalList.push({ address, labels, state: "live", status: "idle", turn: 1 });
+    }
+    return { code: 0, stdout: JSON.stringify({ address }), stderr: "" };
   },
 });
 const elements = [];
@@ -113,8 +124,8 @@ const data = modules["./data.js"].namespace;
 
 const tasks = [];
 const timers = [];
-const cx = { notify() {}, bind_keys() {}, focus_handle: () => ({ focus() {}, is_focused: () => false }),
-  spawn(fn) { const p = fn(cx); tasks.push(p); return p; }, timer: { every(_ms, fn) { timers.push(fn); } } };
+const cx = { notify() {}, bind_keys() {}, stop_propagation() {}, focus_handle: () => ({ focus() {}, is_focused: () => true }), async sleep() {},
+  spawn(fn) { const p = fn(cx); tasks.push(p); return p; }, timer: { every(_ms, fn) { timers.push(fn); }, after() {} } };
 // A spawned loop on nextCommand never ends: let the queue run instead of awaiting it.
 const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
 const tree = () => { elements.length = 0; view.render(); return elements; };
@@ -126,8 +137,14 @@ const texts = () => tree().flatMap((el) => (el.child ?? []).map(([c]) => c)).fil
 const has = (pattern) => assert(texts().some((c) => pattern.test(c)), `No text ${pattern} in ${JSON.stringify(texts())}`);
 const define = (...list) => files.set(`${dir}/automations.json`, JSON.stringify({ automations: list }));
 const automation = (o = {}) => ({ id: "a1", name: "Nightly", kind: "script", text: "true", folder: "/home/me/repo", cron: "0 9 * * *", active: true, notify: "failure", limit: 60, ...o });
-let view;
-const open = async (props = {}) => { testProps = props; timers.length = 0; view = new Automations(); view.init({}, cx); await flush(); };
+const open = async (props = {}) => {
+  if (!props.poll) view?.close();
+  testProps = props;
+  timers.length = 0;
+  view = new Automations();
+  view.init({}, cx);
+  await flush();
+};
 const tick = async () => { for (const fn of timers) fn(cx); await flush(); };
 const hcRuns = () => calls.filter((c) => c.command === "hc" && c.args[0] === "run");
 
@@ -180,7 +197,7 @@ const settle = async (notifyWhen, runState, extra = {}) => {
 assert.equal(await settle("failure", "done"), 0);
 assert.equal(await settle("failure", "failed", { exit_code: 3 }), 1);
 assert.match(notices[0].title, /Nightly: Failed \(exit 3\)/);
-assert.deepEqual(notices[0].action, { name: "automations.show" });
+assert.deepEqual(notices[0].action, { name: "automations.show/a1/m1" });
 await tick();
 assert.equal(notices.length, 1, "One notification for each run");
 assert.deepEqual(calls.filter((c) => c.args?.[0] === "rm").map((c) => c.args), [["rm", "t9"]], "The finished terminal is removed, once");
@@ -193,7 +210,7 @@ assert.equal(await settle("always", "running"), 0);
 assert(state["automations.pending"]["a1/m1"], "A run without a final state stays pending");
 assert(!calls.some((c) => c.args?.[0] === "rm"));
 
-// The card: an empty list, then a new automation.
+// The desk: an empty list, then a new automation.
 reset();
 await open();
 has(/No automations/);
@@ -249,29 +266,37 @@ await click("auto-cancel");
 // Editing keeps the id and the active state; results open; deletion asks first.
 terminalList = [];
 runsList = { [id]: [{ id: "m8", state: "done", started: clock, finished: clock + 65_000, trigger: "schedule", kind: "prompt", harness: "claude", folder: "/home/me/repo", session: "ses-1", exit_code: 0 },
-  { id: "s1", state: "skipped", started: clock, trigger: "schedule" }] };
+  { id: "s1", state: "skipped", started: clock - 1000, trigger: "schedule" },
+  { id: "m7", state: "failed", started: clock - 2000, trigger: "manual", kind: "script", exit_code: 1 }] };
+outputs.m8 = { answer: "# Answer", log: "→ Read" };
+outputs.m7 = { answer: "", log: "Older output" };
 await tick();
 await click(`edit-${id}`);
 view.form.inputs.name.set_value("Renamed");
 await click("auto-save");
 saved = JSON.parse(files.get(`${dir}/automations.json`)).automations;
 assert.deepEqual([saved.length, saved[0].id, saved[0].name, saved[0].active], [1, id, "Renamed", true]);
-await click(`results-${id}`);
-has(/Finished · Schedule · 1 min 5 s/);
+await click(`automation-${id}`);
+has(/1 min 5 s · Schedule · Claude Code · Exit 0/);
 has(/Skipped: a run was active/);
 assert(!by("result-s1").on_click, "A skipped run has no output");
-outputs.m8 = { answer: "# Answer", log: "→ Read" };
-await click("result-m8");
+await click("result-m7");
+has(/Older output/);
+assert(!texts().some((text) => /Past run|Latest run| · Latest$/.test(text)), "Selection does not add a heading or history label");
+await click(`automation-${id}`);
 assert(tree().some((el) => el.made[1] === "# Answer"), "A prompt shows its answer as Markdown");
-await click("run-log");
-assert(!tree().some((el) => el.made[1] === "# Answer"), "Log replaces the answer");
+assert(!by("run-log"), "A prompt shows only its answer, not its log");
 await click("run-open");
-assert.deepEqual(calls.at(-1), { command: "tab.new", space: "s1", folder: "/home/me/repo", name: "Renamed", argv: ["claude", "--resume", "ses-1"] });
-spaceList = [];
-await click("run-open");
-assert.equal(calls.at(-1).machine, "", "Without a space for the folder, a new local one");
-await click("auto-back");
-await click("auto-edit");
+const resumed = terminalList.at(-1).address;
+assert.deepEqual(hcRuns().at(-1).args.slice(-3), ["claude", "--resume", "ses-1"]);
+assert.deepEqual(calls.at(-1).layout.children.at(-1).content, { terminal: resumed }, "A resumed agent is embedded in the window");
+const openedBeforeConfirm = calls.filter((c) => c.command === "openOverlay").length;
+await click("run-confirm");
+assert.deepEqual(calls.at(-1), { command: "hc", args: ["send", resumed, "confirm"] });
+assert.equal(calls.filter((c) => c.command === "openOverlay").length, openedBeforeConfirm, "Confirm sends a chat message without opening the window");
+has(/Sent “confirm”/);
+terminalList = [];
+await click(`edit-${id}`);
 await click("auto-delete");
 assert.equal(JSON.parse(files.get(`${dir}/automations.json`)).automations.length, 1, "The first click only asks");
 await click("auto-delete");
@@ -314,30 +339,32 @@ runsList = { a1: [{ id: "s9", state: "skipped", started: clock + 1, kind: "promp
 outputs.m1 = { answer: "First", log: "First" };
 await open();
 terminalList = [agent("working")];
-has(/^Working · /);
+has(/^Working$/);
 assert(by("stop-a1"), "A continued agent can be stopped");
 await click("stop-a1");
 assert.deepEqual(calls.filter((c) => c.args?.[0] === "kill").map((c) => c.args), [["kill", "t4"]]);
 terminalList = [agent("blocked", { report: { msg: "Red or blue?" } })];
-has(/^Needs input · Red or blue\?$/);
-await click("answer-a1");
-assert.deepEqual(calls.at(-1), { command: "terminal.peek", terminal: "t4" }, "The answer is given to the agent itself");
+has(/^Needs input$/);
+has(/^Red or blue\?$/);
+assert(!by("run-confirm").on_click, "Confirm cannot submit a blocking prompt");
+await click("run-open");
+assert.deepEqual(calls.at(-1).layout.children.at(-1).content, { terminal: "t4" }, "A live agent is embedded in the window");
 terminalList = [agent("blocked", { labels: { "herdr.space": "s1" } })];
-await click("answer-a1");
-assert.deepEqual(calls.at(-1), { command: "agent.focus", terminal: "t4" }, "One kept as a tab is shown there");
+await click("run-open");
+assert.deepEqual(calls.at(-1).layout.children.at(-1).content, { terminal: "t4" }, "One kept as a tab can still be shown directly");
 tree();
 assert(by("run-a1"), "A kept tab does not count as a run");
 terminalList = [agent(null, {})];
-await click("results-a1");
-has(/^Starting · /);
+await click("automation-a1");
+has(/^Starting$/);
 for (const word of ["idle", "done"]) {
   terminalList = [agent(word)];
-  has(/^Finished · /);
+  has(/^Finished$/);
   terminalList = [agent(word, { labels: { "herdr.seen": "1" } })];
-  has(/^Idle · /);
+  has(/^Idle$/);
 }
 terminalList = [agent("idle")];
-await click("result-m1");
+await tick();
 assert(calls.some((c) => c.command === "hc" && c.args.join(" ") === "label t4 herdr.seen=1"), "Reading the result is a look at the agent");
 assert(tree().some((el) => el.made[1] === "First"));
 outputs.m1 = { answer: "Second", log: "Second" };
@@ -347,7 +374,7 @@ assert(tree().some((el) => el.made[1] === "Second"), "A continued agent's new an
 terminalList = [];
 spaceList = [{ id: "s1", name: "Repo", folder: "/home/me/repo", machine: null, tabs: [] }];
 await click("run-open");
-assert.deepEqual(calls.at(-1).argv, ["claude", "--resume", "ses-1"], "One that ended resumes its session");
+assert.deepEqual(hcRuns().at(-1).args.slice(-3), ["claude", "--resume", "ses-1"], "One that ended resumes its session");
 
 // An agent that needs the person notifies once for each question, unless never.
 for (const [choice, count] of [["failure", 1], ["always", 1], ["never", 0]]) {
@@ -364,7 +391,7 @@ define(automation({ kind: "prompt", harness: "claude", active: false }));
 await open({ poll: true });
 terminalList = [agent("blocked", { report: { msg: "Red or blue?" } })];
 await tick();
-assert.deepEqual(notices[0], { title: "Nightly: Needs input", body: "Red or blue?", level: "warning", action: { name: "terminal.peek", args: { terminal: "t4" } } });
+assert.deepEqual(notices[0], { title: "Nightly: Needs input", body: "Red or blue?", level: "warning", action: { name: "automations.session/a1/m1" } });
 assert.deepEqual(sounds, ["blocked"]);
 terminalList = [agent("working")];
 await tick();
@@ -375,35 +402,74 @@ terminalList = [agent("blocked", { labels: { "herdr.space": "s1" } })];
 await tick();
 assert.equal(notices.length, 2, "Herdr itself notifies for a tab");
 
-// Opening the card again starts at its list, from each page. Other redraws keep the page.
+// The desk opens the newest actual run, and changing rows stays in the same window.
 reset();
-await open();
-for (const page of ["runs", "run", "form"]) {
-  Object.assign(view, { id: "a1", name: "m1", back: "runs", error: "old" });
-  if (page === "form") view.openForm(null, cx); else view.go(page, cx);
-  tree();
-  assert.equal(view.page, page, "A redraw keeps the page");
-  state["automations.opened"] = `${page} opened`;
-  tree();
-  assert.deepEqual([view.page, view.back, view.error], ["list", "list", ""], `Opening leaves ${page}`);
-}
-view.go("runs", cx);
-tree();
-assert.equal(view.page, "runs", "One opening resets one time");
-await open();
-tree();
-assert.equal(view.page, "list");
+define(automation(), automation({ id: "a2", name: "Newer" }), automation({ id: "a3", name: "Never run" }));
+const past = { id: "m7", state: "failed", started: clock - 2000, kind: "script" };
+const latest = { id: "m8", state: "done", started: clock - 1000, kind: "script" };
+const newest = { id: "m9", state: "done", started: clock, kind: "script" };
+runsList = { a1: [{ id: "s1", state: "skipped", started: clock + 100 }, latest, past], a2: [newest] };
+state["automations.ended"] = "done";
+outputs.m8 = { log: "Latest a1" };
+outputs.m9 = { log: "Latest a2" };
+await open({ overlay: "desk" });
+assert.deepEqual([view.id, view.result().id, state["automations.ended"]], ["a2", "m9", null]);
+has(/Latest a2/);
+view.key({ modifiers: {}, keystroke: "k" }, cx);
+await flush();
+assert.deepEqual([view.page, view.id, view.result().id], ["desk", "a1", "m8"]);
+has(/Latest a1/);
+view.key({ modifiers: {}, keystroke: "l" }, cx);
+view.key({ modifiers: {}, keystroke: "j" }, cx);
+await flush();
+assert.equal(view.result().id, "m7", "The history keys skip entries with no output");
+await click("edit-a1");
+await click("auto-escape");
+assert.equal(view.result().id, "m7", "Cancel keeps the selected run");
+await click("automation-a3");
+has(/No runs yet/);
+await click("auto-escape");
+assert.equal(state["automations.overlay"], null);
+assert.deepEqual(calls.at(-1), { command: "closeOverlay", id: "desk" });
 
-// A notification opens the card at its list too, but keeps the page of a card that shows.
-const shownCard = (hidden, active) => ({ id: "root", children: [{ id: "panel", hidden, children: [{ id: "panel-body", active }] }] });
-for (const [layout, resets] of [[shownCard(true, "automations"), true], [shownCard(false, "files"), true], [shownCard(false, "automations"), false]]) {
-  reset();
-  testLayout = layout;
-  commands = ["show"];
-  await open({ poll: true });
-  assert.equal("automations.opened" in state, resets);
-  assert(calls.some((c) => c.command === "layout.show"));
-}
+// Notifications carry the exact run, even if a newer one already exists.
+commands = ["show/a1/m7"];
+await open({ poll: true });
+const options = calls.at(-1);
+assert.deepEqual(options, { command: "openOverlay", mod: "automations", kind: "dialog", width: 0.9, height: 0.8, props: { automation: "a1", result: "m7" } });
+await open({ ...options.props, overlay: "notice" });
+assert.deepEqual([view.id, view.result().id], ["a1", "m7"]);
+await click("result-m8");
+assert.equal(view.result().id, "m8");
+const newRun = { ...latest, id: "m10", started: clock + 1000 };
+runsList.a1.unshift(newRun);
+outputs.m10 = { log: "Automatic refresh" };
+clock += 60_000;
+await tick();
+assert.equal(view.result().id, "m10", "Latest follows new results without another click");
+has(/Automatic refresh/);
+
+// A late output read must not replace the result the user switched to.
+let releaseOutput;
+pendingOutput.m7 = new Promise((resolve) => { releaseOutput = resolve; });
+await click("result-m7");
+has(/Loading output/);
+await click("automation-a2");
+has(/Latest a2/);
+releaseOutput({ log: "Late response" });
+await flush();
+has(/Latest a2/);
+assert(!texts().includes("Late response"));
+
+// A notification must not discard an edit.
+await click("edit-a2");
+const editing = view;
+const overlayCalls = calls.filter((c) => c.command === "openOverlay").length;
+commands = ["show/a1/m7"];
+await open({ poll: true });
+assert.equal(calls.filter((c) => c.command === "openOverlay").length, overlayCalls);
+assert.equal(editing.page, "form");
+editing.close();
 
 // An unreadable file is reported and never overwritten.
 reset();

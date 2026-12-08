@@ -1,25 +1,25 @@
-// Automations: prompts and scripts that run on a schedule or on request. A card in the
-// right panel, beside Tasks: the list, the form (form.js) and the results of each run.
+// Automations: a window with the list, selected run, and history, or the form (form.js).
 // The copy with props.poll floats over the window and draws nothing: it starts the runs
 // that are due and notifies when they end. So the schedule needs the Herdr window, but
 // a started run lives in herdr-core until it ends (runner.py).
-// Keys: j/k or ↑/↓ move on the list and the runs, g/G or Home/End go to the ends, Enter opens,
-// Esc goes back a page (on the list, back to the pane). In a dropdown, Ctrl-j/n and Ctrl-k/p move too.
+// Keys: h/l switch lists; j/k select; g/G go to the ends; Enter opens the agent.
+// Esc closes the dropdown, form, or window; q closes the desk.
 
 import { View, div, svg } from "gpui-kit";
 import { Button, ScrollHandle, Switch, TextView, h_flex, v_flex } from "gpui-base";
-import { focused, layout, nextCommand, notify, playSound, props, run, setShared, settings, shared, theme } from "herdr";
+import { closeOverlay, nextCommand, notify, openOverlay, playSound, props, run, setShared, settings, shared, terminals, theme } from "herdr";
 import { describe, matches, parse, upcoming, when } from "./cron.js";
-import { HARNESSES, agentSignature, agentStatus, agentTerminal, agentTerminals, busyAgent, changeAutomations, deleteAutomation, liveRuns, loadAutomations, loadOutput, loadRuns, markSeen, openAgent, removeTerminal, start, stop, terminalKey, tilde } from "./data.js";
+import { HARNESSES, agentSignature, agentStatus, agentTerminal, agentTerminals, busyAgent, changeAutomations, confirmSession, deleteAutomation, liveRuns, loadAutomations, loadOutput, loadRuns, markSeen, removeTerminal, runKey, sessionTerminal, start, stop, terminalKey, tilde } from "./data.js";
 import { Form, harnessIcon } from "./form.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const OWN = "mods/automations/timer.svg";
 const FAILED = ["failed", "timeout", "interrupted"];
 const bad = (r) => (r.agent ? ["blocked", "error"].includes(r.agent) : FAILED.includes(r.state));
-const outputKey = (r) => `${r.id} ${r.state} ${r.agent ?? ""}`;
 const sound = (name) => { if (settings().sounds?.enabled !== false) playSound(name); };
 const message = (error) => String(error?.message ?? error);
+const alpha = (color) => /^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}29` : color;
+let desk; // Only the open window, not the floating scheduler.
 
 function duration(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -39,21 +39,28 @@ function stateText(r) {
   }[r.state] ?? r.state;
 }
 
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
 export default class Automations extends View {
   init(_props, cx) {
-    this.polls = Boolean(props()?.poll);
+    const options = props() ?? {};
+    if (options.part === "session") {
+      this.session = options;
+      this.handle = cx.focus_handle();
+      return;
+    }
+    this.polls = Boolean(options.poll);
     if (this.polls) return this.initPoll(cx);
-    this.page = "list"; // "list", "form", "runs" or "run"
-    this.opened = shared("automations.opened");
+    this.overlay = options.overlay;
+    if (this.overlay) {
+      desk = this;
+      setShared("automations.overlay", this.overlay);
+      if (shared("automations.ended")) setShared("automations.ended", null);
+    }
+    this.page = "desk";
+    this.id = options.automation;
+    this.name = options.result;
+    this.showSession = options.session;
+    this.column = "list";
+    this.width = 1000;
     this.list = null;
     this.runs = {};
     this.error = "";
@@ -64,27 +71,34 @@ export default class Automations extends View {
       // In a dropdown's text field, Ctrl-j/n and Ctrl-k/p move the list as ↓ and ↑ do.
       .concat([["ctrl-j", "down"], ["ctrl-n", "down"], ["ctrl-k", "up"], ["ctrl-p", "up"]]
         .map(([keystroke, to]) => ({ keystroke, action: `auto_${to}`, context: "AutoChoice > Input" }))));
-    // The list and the runs: the keyboard row (j/k, g/G, Enter); pane.go reaches the card ("focus").
     this.handle = cx.focus_handle();
-    this.scroll = ScrollHandle.new();
-    this.at = 0;
-    this.runAt = 0;
-    cx.spawn(async (cx) => {
-      for (;;) {
-        if (await nextCommand() !== "focus") continue;
-        this.handle.focus();
-        cx.notify();
-      }
-    });
+    this.listScroll = ScrollHandle.new();
+    this.runScroll = ScrollHandle.new();
+    this.handle.focus();
     this.minute = 0;
     this.again = 0;
     cx.timer.every(2000, (cx) => this.follow(cx));
     this.follow(cx);
   }
 
+  close() {
+    if (this.session) {
+      if (desk?.sessionOverlay === this.session.overlay) {
+        desk.sessionOverlay = null;
+        desk.handle.focus();
+      }
+      return;
+    }
+    if (desk !== this) return;
+    desk = null;
+    if (this.sessionOverlay) closeOverlay(this.sessionOverlay);
+    setShared("automations.overlay", null);
+  }
+
   // ---- the floating copy: schedule and notifications -------------------------------
 
   initPoll(cx) {
+    if (!desk && shared("automations.overlay")) setShared("automations.overlay", null);
     this.minute = 0;
     cx.timer.every(5000, (cx) => {
       this.schedule(cx);
@@ -93,11 +107,11 @@ export default class Automations extends View {
     });
     cx.spawn(async () => {
       for (;;) {
-        if (await nextCommand() !== "show") continue;
-        const panel = find(layout(), "panel");
-        if (panel?.hidden || find(panel, "panel-body")?.active !== "automations") setShared("automations.opened", Date.now());
-        run("layout.select", { stack: "panel-body", child: "automations" });
-        run("layout.show", { id: "panel" });
+        const command = /^(show|session)(?:\/([a-z0-9]+)\/([a-z0-9]+))?$/.exec(await nextCommand());
+        if (!command || (desk && (!command[2] || desk.page === "form"))) continue;
+        if (desk) closeOverlay(desk.overlay);
+        openOverlay({ mod: "automations", kind: "dialog", width: 0.9, height: 0.8,
+          props: command[2] ? { automation: command[2], result: command[3], ...(command[1] === "session" ? { session: true } : {}) } : {} });
       }
     });
   }
@@ -115,7 +129,7 @@ export default class Automations extends View {
           catch { return false; }
         });
       } catch (error) {
-        console.log(`automations: ${message(error)}`); // the card shows it
+        console.log(`automations: ${message(error)}`); // the window shows it
       }
       for (const a of due) {
         try { await start(a, "schedule", now); }
@@ -135,7 +149,8 @@ export default class Automations extends View {
       for (const t of fresh) {
         const automation = list.find((a) => a.id === t.labels["automation.agent"]);
         if (!automation || automation.notify === "never") continue;
-        notify({ title: `${automation.name}: ${AGENT_STATES.blocked}`, body: t.report?.msg ?? "", level: "warning", action: { name: "terminal.peek", args: { terminal: t.address } } });
+        notify({ title: `${automation.name}: ${AGENT_STATES.blocked}`, body: t.report?.msg ?? "", level: "warning",
+          action: { name: `automations.session/${automation.id}/${t.labels["automation.run"]}` } });
         sound("blocked");
       }
     });
@@ -173,16 +188,17 @@ export default class Automations extends View {
   async announce(automation, result) {
     const failed = FAILED.includes(result.state);
     if (!failed && result.state !== "done") return;
-    // The top bar's mark (tabs-tasks), until the panel is open.
-    if (failed || !shared("automations.ended")) setShared("automations.ended", failed ? "blocked" : "done");
+    // The top bar's mark (tabs-tasks), until the window opens.
+    if (!desk && (failed || !shared("automations.ended"))) setShared("automations.ended", failed ? "blocked" : "done");
     if (automation.notify === "never" || (automation.notify === "failure" && !failed)) return;
     const { answer, log } = await loadOutput(automation.id, result.id);
     const body = result.error || (!failed && answer) || log.split("\n").at(-1) || `Run time: ${duration(result.finished - result.started)}`;
-    notify({ title: `${automation.name}: ${stateText(result)}`, body: body.slice(0, 200), level: failed ? "error" : "success", action: { name: "automations.show" } });
+    notify({ title: `${automation.name}: ${stateText(result)}`, body: body.slice(0, 200), level: failed ? "error" : "success",
+      action: { name: `automations.show/${automation.id}/${result.id}` } });
     if (automation.kind === "prompt") sound(failed ? "blocked" : "done");
   }
 
-  // ---- the card: data ----------------------------------------------------------------
+  // ---- the desk: data ----------------------------------------------------------------
 
   // Reads the files again when a run started or ended, and each minute (the next runs change).
   follow(cx) {
@@ -193,17 +209,20 @@ export default class Automations extends View {
     this.again = Math.max(0, this.again - 1);
     Object.assign(this, { signature, minute });
     this.ticks = (this.ticks ?? 0) + 1;
-    const result = this.page === "run" && this.result();
-    const moving = result && ["running", "working"].includes(result.agent ?? result.state);
-    if (result && (moving ? this.ticks % 2 === 0 : this.outputOf !== outputKey(result))) this.readOutput(cx);
+    this.readOutput(cx, this.ticks % 2 === 0);
   }
 
   reload(cx) {
     cx.spawn(async (cx) => {
       try {
         [this.list, this.runs] = await Promise.all([loadAutomations(), loadRuns()]);
-        if (!["list", "form"].includes(this.page) && !this.automation()) this.page = "list";
+        if (!this.automation()) this.chooseDefault();
         this.error = "";
+        this.readOutput(cx);
+        if (this.showSession) {
+          this.showSession = false;
+          if (this.result()?.id === this.name) this.openSession(cx);
+        }
       } catch (error) {
         this.list ??= [];
         this.error = message(error);
@@ -212,20 +231,48 @@ export default class Automations extends View {
     });
   }
 
-  readOutput(cx) {
+  chooseDefault() {
+    let best = -Infinity;
+    this.id = this.list[0]?.id;
+    this.name = null;
+    // On open, pick the newest run across the list, not the first automation created.
+    for (const a of this.list) {
+      const last = this.runs[a.id]?.find((r) => r.state !== "skipped");
+      if (!last || last.started <= best) continue;
+      [this.id, best] = [a.id, last.started];
+    }
+  }
+
+  readOutput(cx, pulse = false) {
+    if (this.page !== "desk") return;
     const { id } = this, result = this.result();
-    if (!result || this.reading) return;
-    this.reading = true;
+    const key = result && runKey(id, result.id);
+    if (key !== this.outputFor) {
+      Object.assign(this, { outputFor: key, outputOf: "", output: null, outputError: "", sessionNotice: "" });
+    }
+    if (!result) return;
+    const version = JSON.stringify([key, result.state, result.agent, result.turn]);
+    if (result.agent === "done" && version !== this.markedSeen) {
+      this.markedSeen = version;
+      const terminal = agentTerminal(id, result.id);
+      if (terminal) markSeen(terminal);
+    }
+    const moving = result.state === "running" || result.agent === "working";
+    if (this.reading?.key === key || (this.outputOf === version && !(pulse && (moving || this.outputError)))) return;
+    const request = this.reading = { key };
     cx.spawn(async (cx) => {
       try {
         const output = await loadOutput(id, result.id);
-        if (this.id === id && this.name === result.id) [this.output, this.outputOf] = [output, outputKey(result)];
+        if (this.reading === request && this.outputFor === key) [this.output, this.outputError] = [output, ""];
       } catch (error) {
-        this.error = message(error);
+        if (this.reading === request && this.outputFor === key) this.outputError = message(error);
       } finally {
-        this.reading = false;
+        if (this.reading === request) {
+          this.reading = null;
+          if (this.outputFor === key) this.outputOf = version;
+          cx.notify();
+        }
       }
-      cx.notify();
     });
   }
 
@@ -233,13 +280,57 @@ export default class Automations extends View {
   // A run with its agent's live status, if its agent is there.
   seen(id, r) {
     const terminal = r.kind === "prompt" && agentTerminal(id, r.id);
-    return terminal ? { ...r, agent: agentStatus(terminal), ask: terminal.status === "blocked" ? terminal.report?.msg : "" } : r;
+    return terminal ? { ...r, agent: agentStatus(terminal), turn: terminal.turn, ask: terminal.status === "blocked" ? terminal.report?.msg : "" } : r;
   }
   results(id) { return (this.runs[id] ?? []).map((r) => this.seen(id, r)); }
-  result() { return this.results(this.id).find((r) => r.id === this.name); }
+  result() {
+    const rows = this.results(this.id);
+    return rows.find((r) => r.id === this.name && r.state !== "skipped") ?? rows.find((r) => r.state !== "skipped");
+  }
   active(id) { return liveRuns().some((t) => t.labels["automation.id"] === id) || Boolean(busyAgent(id)) || this.runs[id]?.some((r) => r.state === "running"); }
 
-  // An action that changes something: shows its error in the card.
+  openSession(cx, confirm = false) {
+    const a = this.automation(), r = this.result();
+    if (!a || r?.kind !== "prompt" || !(r.agent || r.session) || this.sessionAction) return;
+    this.sessionAction = confirm ? "confirm" : "open";
+    this.sessionNotice = "";
+    this.error = "";
+    cx.spawn(async (cx) => {
+      try {
+        const terminal = await sessionTerminal(a, r);
+        // A terminal started by hc can be listed after its address is returned.
+        const find = () => terminals().find((t) => t.address === terminal && t.state === "live");
+        let current;
+        for (let attempt = 0; attempt < 40; attempt++) {
+          current = find();
+          if (current && (!confirm || ["idle", "done", "blocked", "error"].includes(current.status))) break;
+          await cx.sleep(confirm ? 250 : 50);
+        }
+        if (!current) throw new Error("The agent terminal did not stay open.");
+        if (confirm) {
+          if (!["idle", "done"].includes(current.status)) throw new Error("The agent is not ready for a chat message. Open the session to continue.");
+          await confirmSession(terminal);
+          if (this.id === a.id && this.result()?.id === r.id) this.sessionNotice = "Sent “confirm”.";
+          return;
+        }
+        if (this.id !== a.id || this.result()?.id !== r.id || this.page !== "desk") return;
+        this.sessionOverlay = openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.8, layout: {
+          type: "column", background: "popover", children: [
+            { type: "block", size: { px: 60 }, content: { mod: "automations", props: { part: "session", terminal, title: a.name, harness: HARNESSES[r.harness] } } },
+            { type: "block", padding: [12, 16], background: "background", content: { terminal } },
+          ],
+        } });
+      } catch (error) {
+        this.error = message(error);
+      } finally {
+        this.sessionAction = null;
+        cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  // An action that changes something: shows its error in the window.
   act(cx, action) {
     this.error = "";
     cx.spawn(async (cx) => {
@@ -250,73 +341,59 @@ export default class Automations extends View {
     cx.notify();
   }
 
-  go(page, cx) {
-    if (page === "runs" && this.page === "list") this.runAt = 0;
-    this.page = page;
+  select(id, name, column, cx) {
+    Object.assign(this, { id, name, column });
     this.error = "";
-    if (page !== "form") this.handle.focus();
+    this.handle.focus();
+    this.readOutput(cx);
     cx.notify();
   }
 
-  // The card lives on while it is hidden: opening it again (its key) starts at the list, with the keyboard.
-  restart() {
-    const opened = shared("automations.opened");
-    if (opened === this.opened) return;
-    Object.assign(this, { opened, page: "list", back: "list", error: "", at: 0 });
-    if (opened) this.handle.focus();
-  }
-
-  // The rows the keyboard moves on: the automations, or the runs that have a result.
-  keyRows() {
-    if (this.page === "list") return this.list ?? [];
-    if (this.page === "runs") return this.results(this.id);
-    return [];
-  }
-
-  // j/k or ↑/↓ move, g/G or Home/End go to the ends, Enter opens. Esc is the auto_escape action.
   key(e, cx) {
-    if (!["list", "runs"].includes(this.page) || !this.handle.is_focused()) return;
-    const m = e.modifiers, plain = !m.control && !m.alt && !m.platform;
-    const key = plain && e.key_char?.length === 1 ? e.key_char : e.keystroke;
-    const rows = this.keyRows(), field = this.page === "list" ? "at" : "runAt";
+    if (this.page !== "desk" || !this.handle.is_focused()) return;
+    const m = e.modifiers;
+    if (m.control || m.alt || m.platform) return;
+    const key = e.key_char?.length === 1 ? e.key_char : e.keystroke;
+    if (["h", "l", "left", "right"].includes(key)) {
+      this.column = ["h", "left"].includes(key) ? "list" : "history";
+      cx.stop_propagation();
+      return cx.notify();
+    }
+    if (["enter", "n", "q"].includes(key)) {
+      cx.stop_propagation();
+      if (key === "enter") return this.openSession(cx);
+      if (key === "n") return this.openForm(null, cx);
+      return this.escape(cx);
+    }
+    const history = this.column === "history";
+    const rows = history ? this.results(this.id).filter((r) => r.state !== "skipped") : this.list ?? [];
     if (!rows.length) return;
-    const at = Math.max(0, Math.min(rows.length - 1, this[field]));
+    const at = Math.max(0, rows.findIndex((r) => r.id === (history ? this.result()?.id : this.id)));
     const to = ["j", "down"].includes(key) ? at + 1 : ["k", "up"].includes(key) ? at - 1
       : ["g", "home"].includes(key) ? 0 : ["G", "end"].includes(key) ? rows.length - 1 : null;
-    if (to !== null) {
-      this[field] = Math.max(0, Math.min(rows.length - 1, to));
-      this.scroll.scroll_to_item(this[field]);
-    } else if (key === "enter") {
-      const row = rows[at];
-      if (this.page === "list") { this.id = row.id; this.go("runs", cx); }
-      else if (row.state !== "skipped") this.showRun(row, cx);
-    } else return;
+    if (to === null) return;
+    const next = Math.max(0, Math.min(rows.length - 1, to));
+    const row = rows[next];
+    if (history) {
+      this.select(this.id, next === 0 ? null : row.id, "history", cx);
+      this.runScroll.scroll_to_item(this.results(this.id).findIndex((r) => r.id === row.id));
+    } else {
+      this.select(row.id, null, "list", cx);
+      this.listScroll.scroll_to_item(next);
+    }
     cx.stop_propagation();
-    cx.notify();
-  }
-
-  // The keyboard row, while the card has the keyboard.
-  lit(page, i) {
-    return this.page === page && this.handle.is_focused() && i === Math.min(this[page === "list" ? "at" : "runAt"], this.keyRows().length - 1);
-  }
-
-  showRun(result, cx) {
-    Object.assign(this, { name: result.id, output: null, outputOf: "", showLog: false });
-    this.go("run", cx);
-    this.readOutput(cx);
-    if (result.agent === "done") markSeen(agentTerminal(this.id, result.id));
   }
 
   openForm(automation, cx) {
-    this.back = this.page;
-    this.go("form", cx);
+    this.page = "form";
+    this.error = "";
     this.form.open(automation, cx);
+    cx.notify();
   }
 
   closeForm(cx) {
-    this.go(this.back === "runs" && this.automation() ? "runs" : "list", cx);
-    const pane = focused()?.pane;
-    if (pane) run("pane.focus", { pane });
+    this.page = "desk";
+    this.select(this.id, this.name, this.column, cx);
   }
 
   save(cx) {
@@ -336,6 +413,7 @@ export default class Automations extends View {
         this.list = await changeAutomations((list) => old
           ? list.map((a) => (a.id === id ? { id, active: a.active, ...values } : a))
           : [...list, { id, active: true, ...values }]);
+        if (!old) Object.assign(this, { id, name: null, column: "list" });
         this.closeForm(cx);
       } catch (error) {
         this.form.error = message(error);
@@ -355,6 +433,7 @@ export default class Automations extends View {
     cx.spawn(async (cx) => {
       try {
         this.list = await deleteAutomation(this.form.automation.id);
+        this.chooseDefault();
         this.closeForm(cx);
       } catch (error) {
         this.form.error = message(error);
@@ -372,7 +451,9 @@ export default class Automations extends View {
   runNow(automation, cx) {
     this.act(cx, async () => {
       await start(automation, "manual");
+      if (this.id === automation.id) this.name = null;
       this.again = 2;
+      this.reload(cx);
     });
   }
 
@@ -385,23 +466,18 @@ export default class Automations extends View {
     });
   }
 
-  // Esc closes the top layer: a dropdown, the form, a run, the runs; on the list, it gives the keyboard back to the pane.
   escape(cx) {
     if (this.page === "form") { if (!this.form.escape(cx)) this.closeForm(cx); }
-    else if (this.page === "run") this.go("runs", cx);
-    else if (this.page === "runs") this.go("list", cx);
-    else {
-      const pane = focused()?.pane;
-      if (pane) run("pane.focus", { pane });
-    }
+    else if (this.overlay) closeOverlay(this.overlay);
   }
 
-  // ---- the card: view ------------------------------------------------------------------
+  // ---- the desk: view ------------------------------------------------------------------
 
-  // kind: "primary", "danger" or "" (the plain button of Tasks).
+  // Match the Git and Shells window buttons.
   button(t, id, text, click, { kind = "", disabled = false } = {}) {
-    const [bg, fg] = { primary: [t.solid, t.solid_foreground], danger: [t.blocked, t.background] }[kind] ?? [t.raised, t.foreground];
-    return Button.new(id).px(8).py(4).rounded(5).bg(bg).text_size(11).text_color(fg).disabled(disabled)
+    const [bg, fg, border] = { primary: [t.solid, t.solid_foreground, t.solid], danger: [t.blocked, t.background, t.blocked] }[kind] ?? [t.raised, t.foreground, t.border];
+    return Button.new(id).h(32).px(12).flex().flex_none().items_center().rounded(8).border(1).border_color(border)
+      .bg(bg).text_size(12.5).font_medium().text_color(fg).disabled(disabled)
       .when(disabled, (el) => el.opacity(0.45))
       .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => click(cx)))
       .child(text);
@@ -448,39 +524,38 @@ export default class Automations extends View {
   }
 
   header(t) {
-    const title = { list: "Automations", form: this.form.automation ? "Edit automation" : "New automation" }[this.page] ?? this.automation()?.name ?? "";
-    const back = (cx) => this.page === "form" ? this.closeForm(cx) : this.go(this.page === "run" ? "runs" : "list", cx);
-    const automation = this.automation();
-    return h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-      .when(this.page === "list", (el) => el.child(svg(OWN).size(14).flex_none()))
-      .when(this.page !== "list", (el) => el.child(Button.new("auto-back").size(22).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
-        .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).accessibility_label("Back").tooltip("Back")
-        .on_click((_e, cx) => back(cx)).child(svg(ICON("chevron-left")).size(14))))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().child(title))
-      .when(this.page === "list", (el) => el.child(this.button(t, "auto-new", "New", (cx) => this.openForm(null, cx))))
-      .when(this.page === "runs" && Boolean(automation), (el) => el.child(this.runOrStop(automation, t))
-        .child(this.button(t, "auto-edit", "Edit", (cx) => this.openForm(automation, cx))));
+    const form = this.page === "form";
+    const title = form ? (this.form.automation ? "Edit automation" : "New automation") : "Automations";
+    return h_flex().flex_none().h(60).px(20).gap(12).items_center().border_b(1).border_color(t.border)
+      .child(div().size(34).flex_none().rounded(9).bg(alpha(t.accent)).flex().items_center().justify_center()
+        .child(svg(OWN).size(17).text_color(t.accent)))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().font_semibold().text_size(14.5).child(title))
+        .child(div().truncate().text_size(12).text_color(t.muted).child("Schedules and run history")))
+      .when(!form, (el) => el.child(this.button(t, "auto-new", "New automation", (cx) => this.openForm(null, cx), { kind: "primary" })))
+      .child(Button.new("auto-escape").size(28).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+        .text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .accessibility_label(form ? "Back (Esc)" : "Close (Esc)").tooltip(form ? "Back (Esc)" : "Close (Esc)")
+        .on_click((_e, cx) => this.escape(cx)).child("Esc"));
   }
 
-  card(automation, t, i) {
-    const runs = this.results(automation.id);
-    const last = runs.find((r) => r.state === "running" || ["working", "blocked"].includes(r.agent)) ?? runs[0];
-    const next = this.nextText(automation);
-    return v_flex().gap(6).p(10).rounded(8).border(1).border_color(this.lit("list", i) ? t.accent : t.border).bg(t.surface)
-      .child(h_flex().gap(7).items_center()
-        .child(this.kindIcon(automation, 13, t))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(automation.active ? t.foreground : t.muted).child(automation.name))
-        .when(Boolean(automation.cron), (el) => el.child(this.toggle(t, automation))))
-      .child(div().text_size(11).text_color(t.muted).child([describe(automation.cron), next].filter(Boolean).join(" · ")))
-      .when(Boolean(last), (el) => el.child(h_flex().gap(6).items_center().text_size(11).text_color(bad(last) ? t.blocked : t.muted)
-        .child(this.stateIcon(last, 12, t))
-        .child(div().flex_1().min_w(0).truncate().child(`${stateText(last)} · ${last.ask || when(new Date(last.started))}`))))
-      .child(div().truncate().text_size(10.5).text_color(t.dim).tooltip(automation.folder).child(tilde(automation.folder)))
-      .child(h_flex().gap(6)
-        .when(last?.agent === "blocked", (el) => el.child(this.button(t, `answer-${automation.id}`, "Answer", () => openAgent(automation, last), { kind: "primary" })))
-        .child(this.runOrStop(automation, t))
-        .child(this.button(t, `results-${automation.id}`, "Results", (cx) => { this.id = automation.id; this.go("runs", cx); }))
-        .child(this.button(t, `edit-${automation.id}`, "Edit", (cx) => { this.id = automation.id; this.openForm(automation, cx); })));
+  automationRow(a, t) {
+    const runs = this.results(a.id);
+    const latest = runs.find((r) => r.state !== "skipped");
+    const status = runs.find((r) => r.agent === "blocked") ?? latest;
+    const selected = a.id === this.id;
+    return h_flex().id(`automation-${a.id}`).flex_none().min_h(44).px(9).py(6).gap(8).items_center().rounded(8).cursor_pointer()
+      .role("list_box_option").aria_selected(selected).accessibility_label(`${a.name}; ${status ? stateText(status) : "No runs"}`)
+      .when(selected, (el) => el.bg(t.selected))
+      .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => this.select(a.id, null, "list", cx))
+      .child(div().flex_none().size(26).rounded(7).bg(t.raised).flex().items_center().justify_center()
+        .child(this.kindIcon(a, 14, t)))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(div().truncate().text_size(13).font_medium().child(a.name))
+        .child(h_flex().gap(4).items_center().text_size(11).text_color(status && bad(status) ? t.blocked : t.dim)
+          .when(Boolean(status), (el) => el.child(this.stateIcon(status, 11, t)))
+          .child(div().truncate().child([status ? stateText(status) : "No runs", status !== latest ? "older run" : "", a.cron && !a.active ? "Paused" : ""].filter(Boolean).join(" · ")))));
   }
 
   empty(t, title, icon = OWN) {
@@ -488,57 +563,96 @@ export default class Automations extends View {
       .child(svg(icon).size(40).text_color(t.dim)).child(div().text_size(12).child(title));
   }
 
-  listPage(t) {
-    if (!this.list) return [];
-    if (!this.list.length) return [this.empty(t, "No automations.")];
-    return this.list.map((a, i) => this.card(a, t, i));
+  columnTitle(t, title, column) {
+    return div().flex_none().px(9).pb(8).text_size(11).font_semibold()
+      .text_color(this.column === column ? t.foreground : t.dim).child(title);
   }
 
-  runsPage(t) {
+  history(t, current, wide) {
     const runs = this.results(this.id);
-    if (!runs.length) return [this.empty(t, "No runs.")];
-    return runs.map((r, i) => h_flex().id(`result-${r.id}`).flex_none().gap(8).p(10).items_center().rounded(8).border(1)
-      .border_color(this.lit("runs", i) ? t.accent : t.border).bg(t.surface)
-      .when(r.state !== "skipped", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.showRun(r, cx)))
-      .child(this.stateIcon(r, 13, t))
-      .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().truncate().text_size(12).font_medium().child(when(new Date(r.started))))
-        .child(div().truncate().text_size(11).text_color(bad(r) ? t.blocked : t.muted).child(
-          [stateText(r), r.trigger === "manual" ? "Manual" : "Schedule", r.finished && r.state !== "skipped" ? duration(r.finished - r.started) : ""].filter(Boolean).join(" · "))))
-      .when(r.state !== "skipped", (el) => el.child(svg(ICON("chevron-right")).size(13).flex_none().text_color(t.dim))));
+    const latest = runs.find((r) => r.state !== "skipped")?.id;
+    return v_flex().flex_none().p(12)
+      .when(wide, (el) => el.w(232).h_full().bg(t.chrome).border_l(1).border_color(t.border))
+      .child(this.columnTitle(t, "Run history", "history"))
+      .when(!runs.length, (el) => el.child(div().px(9).text_size(12).text_color(t.dim).child("No runs yet.")))
+      .child(v_flex().id("auto-history").gap(3).role("list_box").accessibility_label("Run history")
+        .when(wide, (el) => el.flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.runScroll))
+        .children(runs.map((r) => {
+          const selectable = r.state !== "skipped", selected = r.id === current?.id;
+          const at = when(new Date(r.started));
+          return h_flex().id(`result-${r.id}`).flex_none().gap(8).px(9).py(8).items_center().rounded(8)
+            .role("list_box_option").aria_selected(selected).accessibility_label(`${at}; ${stateText(r)}`)
+            .when(selected, (el) => el.bg(t.selected))
+            .when(selectable, (el) => el.cursor_pointer().hover((s) => s.bg(selected ? t.selected : t.hover))
+              .on_click((_e, cx) => this.select(this.id, r.id === latest ? null : r.id, "history", cx)))
+            .child(this.stateIcon(r, 13, t))
+            .child(v_flex().flex_1().min_w(0).gap(3)
+              .child(div().truncate().text_size(12).font_medium().child(at))
+              .child(div().truncate().text_size(11).text_color(bad(r) ? t.blocked : t.muted).tooltip(stateText(r)).child(stateText(r))));
+        })));
   }
 
-  runPage(t) {
-    const r = this.result(), automation = this.automation();
-    if (!r || !automation) return [this.empty(t, "This result was removed.")];
+  runOutput(t, automation, r) {
+    if (!r) return this.empty(t, "No runs yet.");
     const prompt = r.kind === "prompt", output = this.output;
-    const markdown = prompt && !this.showLog && output?.answer;
+    const markdown = prompt && output?.answer;
     const details = [when(new Date(r.started)), r.finished ? duration(r.finished - r.started) : "", r.trigger === "manual" ? "Manual" : "Schedule",
       prompt ? HARNESSES[r.harness] : "", Number.isInteger(r.exit_code) ? `Exit ${r.exit_code}` : ""].filter(Boolean).join(" · ");
-    const text = output ? (markdown || output.log || "No output.") : "Loading output…";
-    const actions = [
-      prompt && (r.agent || r.session) && this.button(t, "run-open", r.agent === "blocked" ? "Answer" : "Open", () => openAgent(automation, r), { kind: r.agent === "blocked" ? "primary" : "" }),
-      (r.state === "running" || ["working", "blocked"].includes(r.agent)) && this.button(t, "run-stop", "Stop", (cx) => this.act(cx, () => stop(automation.id, r.id))),
-      prompt && output?.answer && this.button(t, "run-log", this.showLog ? "Answer" : "Log", (cx) => { this.showLog = !this.showLog; cx.notify(); }),
-    ].filter(Boolean);
-    return [
-      v_flex().flex_none().gap(6)
-        .child(h_flex().gap(7).items_center().child(this.stateIcon(r, 13, t))
-          .child(div().flex_1().text_size(12).font_medium().text_color(bad(r) ? t.blocked : t.foreground).child(stateText(r))))
-        .child(div().text_size(11).text_color(t.muted).child(details))
-        .when(Boolean(r.ask), (el) => el.child(div().text_size(11).text_color(t.blocked).child(r.ask)))
-        .when(Boolean(r.error), (el) => el.child(div().text_size(11).text_color(t.blocked).child(r.error)))
-        .when(actions.length > 0, (el) => el.child(h_flex().gap(6).children(actions))),
-      div().id("run-output").flex_1().min_h(0).overflow_y_scrollbar().p(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
-        .when(Boolean(markdown), (el) => el.text_size(12).child(TextView.markdown(`answer-${r.id}`, text).selectable()))
-        .when(!markdown, (el) => el.text_size(10.5).font_family(settings().font_family ?? "JetBrains Mono").child(text)),
-    ];
+    const text = output ? (prompt ? markdown || "No answer yet." : output.log || "No output.")
+      : this.outputError ? (prompt ? "Answer unavailable." : "Output unavailable.") : prompt ? "Reading answer…" : "Loading output…";
+    const canOpen = prompt && Boolean(r.agent || r.session);
+    const blocked = ["blocked", "working", "error", "starting"].includes(r.agent);
+    return v_flex().flex_none().gap(10)
+      .child(h_flex().flex_wrap().gap(10).items_center()
+        .child(h_flex().gap(5).items_center().child(this.stateIcon(r, 13, t))
+          .child(div().text_size(12).font_medium().text_color(bad(r) ? t.blocked : t.foreground).child(stateText(r))))
+        .child(div().text_size(12).text_color(t.muted).child(details)))
+      .children([r.ask, r.error, this.outputError].filter(Boolean).map((text) => div().text_size(12).text_color(t.blocked).child(text)))
+      .child(v_flex().rounded(8).border(1).border_color(t.border).bg(t.surface)
+        .child(h_flex().flex_wrap().items_center().gap(6).p(8).border_b(1).border_color(t.border)
+          .child(div().px(5).text_size(12).font_medium().text_color(t.muted).child(prompt ? "Answer" : "Output"))
+          .when(Boolean(this.sessionNotice), (el) => el.child(div().text_size(12).text_color(t.muted).child(this.sessionNotice)))
+          .child(div().flex_1())
+          .when(canOpen, (el) => el.child(this.button(t, "run-confirm", this.sessionAction === "confirm" ? "Sending…" : "Confirm",
+            (cx) => this.openSession(cx, true), { kind: blocked ? "" : "primary", disabled: Boolean(this.sessionAction || blocked) })
+            .tooltip(blocked ? "Open the session to interact with this agent." : "Send “confirm” as a chat message"))
+            .child(this.button(t, "run-open", this.sessionAction === "open" ? "Opening session…" : r.agent === "blocked" ? "Answer in agent" : "Open agent session",
+              (cx) => this.openSession(cx), { kind: r.agent === "blocked" ? "primary" : "", disabled: Boolean(this.sessionAction) }))))
+        .child(div().id(`run-output-${runKey(automation.id, r.id)}`).p(14)
+          .when(Boolean(markdown), (el) => el.text_size(13).child(TextView.markdown(`answer-${r.id}`, text).selectable()))
+          .when(!markdown, (el) => el.text_size(11.5).font_family(settings().font_family ?? "JetBrains Mono").child(text))));
   }
 
-  footer(t) {
+  deskView(t) {
+    if (!this.list) return this.empty(t, "Reading automations…", ICON("spinner"));
+    const a = this.automation();
+    if (!a) return this.empty(t, this.error ? "Could not read the automations." : "No automations yet.");
+    const current = this.result(), wide = this.width >= 880;
+    return h_flex().flex_1().min_h(0).items_stretch()
+      .child(v_flex().flex_none().w(wide ? 244 : 170).p(12).bg(t.chrome).border_r(1).border_color(t.border)
+        .child(this.columnTitle(t, "Automations", "list"))
+        .child(v_flex().id("auto-list").flex_1().min_h(0).gap(3).overflow_y_scrollbar().track_scroll(this.listScroll)
+          .role("list_box").accessibility_label("Automations").children(this.list.map((item) => this.automationRow(item, t)))))
+      .child(v_flex().id(`auto-reader-${a.id}-${current?.id ?? "empty"}`).flex_1().min_w(0).min_h(0).overflow_y_scrollbar().px(wide ? 24 : 14).py(20)
+        .child(v_flex().w_full().max_w(860).mx_auto().gap(15)
+          .child(h_flex().flex_wrap().gap(8).items_center()
+            .child(div().flex_1().min_w(0).text_size(22).font_semibold().child(a.name))
+            .when(Boolean(a.cron), (el) => el.child(this.toggle(t, a)))
+            .child(this.runOrStop(a, t))
+            .child(this.button(t, `edit-${a.id}`, "Edit", (cx) => this.openForm(a, cx))))
+          .child(v_flex().gap(3).text_size(12).text_color(t.muted)
+            .child(div().child([describe(a.cron), this.nextText(a)].filter(Boolean).join(" · ")))
+            .child(div().truncate().tooltip(a.folder).child(tilde(a.folder))))
+          .child(div().h(1).bg(t.border))
+          .child(this.runOutput(t, a, current))
+          .when(!wide, (el) => el.child(this.history(t, current, false)))))
+      .when(wide, (el) => el.child(this.history(t, current, true)));
+  }
+
+  formFooter(t) {
     const old = this.form.automation;
     const running = old && this.active(old.id);
-    return v_flex().flex_none().px(14).py(10).gap(8).border_t(1).border_color(t.border)
+    return v_flex().flex_none().px(20).py(10).gap(8).border_t(1).border_color(t.border)
       .when(Boolean(this.form.error), (el) => el.child(div().text_size(11).text_color(t.blocked).child(this.form.error)))
       .child(h_flex().gap(6)
         .when(Boolean(old), (el) => el.child(this.button(t, "auto-delete", this.form.deleting ? "Delete permanently" : "Delete", (cx) => this.remove(cx),
@@ -548,15 +662,41 @@ export default class Automations extends View {
         .child(this.button(t, "auto-save", "Save", (cx) => this.save(cx), { kind: "primary", disabled: this.saving })));
   }
 
-  render() {
+  sessionHeader(t, cx) {
+    const { terminal, title, harness, overlay } = this.session;
+    if (!this.focusedSession) {
+      this.focusedSession = true;
+      cx.timer.after(50, () => run("pane.focus", { terminal }));
+    }
+    const back = () => closeOverlay(overlay);
+    return h_flex().id("auto-session").track_focus(this.handle).size_full().px(20).gap(12).items_center().bg(t.popover)
+      .border_b(1).border_color(t.border)
+      .on_key_down((e, cx) => {
+        if (!this.handle.is_focused() || !["escape", "q"].includes(e.keystroke)) return;
+        cx.stop_propagation();
+        back();
+      })
+      .on_mouse_down("left", () => this.handle.focus())
+      .child(div().size(34).flex_none().rounded(9).bg(alpha(t.accent)).flex().items_center().justify_center()
+        .child(svg(ICON("terminal")).size(17).text_color(t.accent)))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().truncate().font_semibold().text_size(14.5).child(title))
+        .child(div().truncate().text_size(12).text_color(t.muted).child(harness ? `Agent session · ${harness}` : "Agent session")))
+      .child(this.button(t, "auto-session-back", "Back to result", back));
+  }
+
+  render(cx) {
     if (this.polls) return div();
-    this.restart();
     const t = theme();
-    const body = this.page === "form" ? [this.form.view(t)] : this.page === "runs" ? this.runsPage(t) : this.page === "run" ? this.runPage(t) : this.listPage(t);
-    return v_flex().id("automations").key_context("Automations").track_focus(this.handle).size_full().min_h(0).rounded(10).overflow_hidden()
-      .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      // A press on the list or the runs gives the card the keyboard; the form's fields and a run's text keep theirs.
-      .when(["list", "runs"].includes(this.page), (el) => el.on_mouse_down("left", () => this.handle.focus()))
+    if (this.session) return this.sessionHeader(t, cx);
+    const form = this.page === "form";
+    return v_flex().id("automations").key_context("Automations").track_focus(this.handle).size_full().min_h(0)
+      .bg(t.popover).text_color(t.foreground).text_size(13)
+      .on_size_change(({ width }, cx) => {
+        if (width === this.width) return;
+        this.width = width;
+        cx.notify();
+      })
       .on_key_down((e, cx) => this.key(e, cx))
       .on_action("auto_tab", (_e, cx) => { if (this.page === "form") this.form.tab(1, cx); })
       .on_action("auto_shift_tab", (_e, cx) => { if (this.page === "form") this.form.tab(-1, cx); })
@@ -566,9 +706,11 @@ export default class Automations extends View {
       .on_action("auto_down", (_e, cx) => this.form.key("down", cx))
       .on_action("auto_enter", (_e, cx) => this.form.key("enter", cx))
       .child(this.header(t))
-      .when(Boolean(this.error), (el) => el.child(div().flex_none().px(14).pt(10).text_size(11).text_color(t.blocked).child(this.error)))
-      .child(v_flex().id(`auto-body-${this.page}`).flex_1().min_h(0).p(this.page === "form" ? 14 : 10).gap(10)
-        .when(this.page !== "run", (el) => el.overflow_y_scrollbar().track_scroll(this.scroll)).children(body)) // one run's output scrolls by itself
-      .when(this.page === "form", (el) => el.child(this.footer(t)));
+      .when(Boolean(this.error), (el) => el.child(div().flex_none().px(20).py(8).text_size(12).text_color(t.blocked).child(this.error)))
+      .child(form
+        ? v_flex().id("auto-form").flex_1().min_h(0).overflow_y_scrollbar().p(20)
+          .child(v_flex().w_full().max_w(740).mx_auto().child(this.form.view(t)))
+        : this.deskView(t))
+      .when(form, (el) => el.child(this.formFooter(t)));
   }
 }

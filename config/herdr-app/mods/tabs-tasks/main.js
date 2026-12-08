@@ -18,24 +18,17 @@ function statusMark(t, status) {
   return null;
 }
 
-// What ended since it was last open: shared "<id>.ended", "done" or "blocked" (failed).
-// The Shells dialog clears its own ("tasks.ended") when it opens.
-const PANELS = ["automations"];
-const openPanel = (panel, body) => (panel && !panel.hidden ? body?.active ?? null : null);
 const QUIET_GRACE_MS = 10000;
 
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
-    this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     this.taskSeen = JSON.parse(localStorage.getItem("task-notices") || "{}");
     cx.timer.every(1000, (cx) => this.syncTasks(cx));
     this.syncTasks(cx);
   }
 
   syncTasks(cx) {
-    const root = layout(), open = openPanel(find(root, "panel"), find(root, "panel-body"));
-    if (PANELS.includes(open) && shared(`${open}.ended`)) setShared(`${open}.ended`, null);
     if (this.syncingTasks) return;
     this.syncingTasks = true;
     cx.spawn(async (cx) => {
@@ -60,7 +53,7 @@ export default class Tabs extends View {
         }
         const next = { ...(shared("tasks.records") || {}), ...records };
         if (JSON.stringify(next) !== JSON.stringify(shared("tasks.records") || {})) setShared("tasks.records", next);
-        // The Tasks panel never opens or closes by itself: the mark on its button shows progress.
+        // The mark on the Shells button shows progress without opening the window.
         for (const task of Object.values(next)) {
           const labels = task.labels || {};
           if (!labels["task.kind"] || this.taskSeen[task.address] || (!["ready", "failed"].includes(labels["task.state"]) && task.state !== "finished")) continue;
@@ -102,34 +95,6 @@ export default class Tabs extends View {
     });
   }
 
-  // The side panel is remembered per space: switching shows that space's choice
-  // (closed if it never had one), and opening or closing it records it.
-  syncPanel(space, panel, body, enabled) {
-    if (!space || !panel) return;
-    const now = openPanel(panel, body);
-    if (space.id !== this.space) {
-      const first = this.space === undefined;
-      this.space = space.id; this.pending = null;
-      if (!(first && !(space.id in this.panels))) {
-        const stored = this.panels[space.id] ?? null, want = enabled.includes(stored) ? stored : null;
-        if (want !== now) {
-          this.pending = { want, until: Date.now() + 1000 };
-          if (want) { run("layout.select", { stack: "panel-body", child: want }); run("layout.show", { id: "panel" }); }
-          else run("layout.hide", { id: "panel" });
-          return;
-        }
-      }
-    }
-    // Until the restore lands (or something else won), the old state isn't a choice.
-    if (this.pending) {
-      if (this.pending.want !== now && Date.now() < this.pending.until) return;
-      this.pending = null;
-    }
-    if (this.panels[space.id] === now) return;
-    this.panels[space.id] = now;
-    localStorage.setItem("panels", JSON.stringify(this.panels));
-  }
-
   render() {
     const t = theme();
     const space = spaces().find(p => p.active);
@@ -160,9 +125,6 @@ export default class Tabs extends View {
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
-    const panel = find(root, "panel"), body = find(root, "panel-body");
-    // The only panel: Herdr's Files and Changes are not in this layout (the Git popup shows the changes).
-    const enabled = ["automations"];
     // What Shells lists as in progress: sub-agents at work (OpenCode's too) and running tasks.
     // A plain program (a dev server) runs all the time: it is no progress.
     const placed = new Set(panes().map((p) => p.terminal));
@@ -176,42 +138,25 @@ export default class Tabs extends View {
       || (x.labels?.["automation.agent"] && !x.labels["herdr.space"] && ["working", "blocked"].includes(x.status))));
     const active = new Set(automations.map((x) => `${x.labels["automation.id"] ?? x.labels["automation.agent"]}/${x.labels["automation.run"]}`)).size;
     const asking = automations.filter((x) => x.labels["automation.agent"] && x.status === "blocked").length;
-    this.syncPanel(space, panel, body, enabled);
     // Most urgent first, as in Spaces: needs the person, finished, working.
     const state = (id, working, blocked = 0) => {
-      const ended = openPanel(panel, body) === id ? null : shared(`${id}.ended`);
+      const ended = shared(`${id}.ended`);
       const words = [blocked && `${blocked} needs input`, ended && { done: "Finished", blocked: "Failed" }[ended], working && `${working} working`];
       return { status: blocked ? "blocked" : ended ?? (working ? "working" : null), words: words.filter(Boolean).join(" · ") };
     };
-    const panelButton = (id, label, icon, { status, words } = {}) => {
-      const on = openPanel(panel, body) === id;
-      return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
-        .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click(() => {
-          if (on) run("layout.hide", { id: "panel" });
-          else {
-            if (id === "automations") setShared("automations.opened", Date.now()); // the card starts at its list
-            run("layout.select", { stack: "panel-body", child: id });
-            run("layout.show", { id: "panel" });
-          }
-        }).child(svg(icon).size(14)).child(label)
-        .when(Boolean(status), el => el.accessibility_label(`${label}: ${words}`).tooltip(words).child(statusMark(t, status)));
-    };
-    // Shells is a dialog, not a panel: the button opens it (or closes it when open).
-    const shellsButton = ({ status, words }) => h_flex().id("shells").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
-      .text_size(12).bg(shared("shells.overlay") ? t.selected : t.chrome).text_color(shared("shells.overlay") ? t.foreground : t.muted)
+    const modButton = (id, label, icon, { status, words }) => h_flex().id(id).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
+      .text_size(12).bg(shared(`${id}.overlay`) ? t.selected : t.chrome).text_color(shared(`${id}.overlay`) ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click(() => run("mod.open", { name: "shells" }))
-      .child(svg("mods/workspace-chrome/terminal.svg").size(14)).child("Shells")
-      .when(Boolean(status), el => el.accessibility_label(`Shells: ${words}`).tooltip(words).child(statusMark(t, status)));
+      .on_click(() => run("mod.open", { name: id }))
+      .child(svg(icon).size(14)).child(label)
+      .when(Boolean(status), el => el.accessibility_label(`${label}: ${words}`).tooltip(words).child(statusMark(t, status)));
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
-      .child(shellsButton(state("tasks", running, waiting)))
-      .child(panelButton("automations", "Automations", "mods/automations/timer.svg", state("automations", active - asking, asking)))
+      .child(modButton("shells", "Shells", "mods/workspace-chrome/terminal.svg", state("tasks", running, waiting)))
+      .child(modButton("automations", "Automations", "mods/automations/timer.svg", state("automations", active - asking, asking)))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-tasks/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-tasks/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs-tasks/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

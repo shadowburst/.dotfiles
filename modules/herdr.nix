@@ -162,6 +162,7 @@ in
             "alt-g" = "mod.open:git";
             "alt-w" = "mod.open:shells";
             "alt-r" = "mod.open:history";
+            "alt-a" = "mod.open:automations";
 
             # The inbox layout: Spaces or Inbox in the sidebar, and settle the agent in view.
             "alt-i" = "sidebar-switch.sidebar";

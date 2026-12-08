@@ -1,7 +1,7 @@
 // The automations, their runs, and the programs that run them. No UI here.
 // Everything stays on this computer, in ~/.local/state/herdr-automations (runner.py).
 
-import { appHome, exec, hc, home, panes, readTextFile, run, setShared, shared, spaces, terminals, writeTextFile } from "herdr";
+import { appHome, exec, hc, home, readTextFile, setShared, shared, terminals, writeTextFile } from "herdr";
 
 export const folder = () => `${home()}/.local/state/herdr-automations`;
 const file = () => `${folder()}/automations.json`;
@@ -110,26 +110,24 @@ export async function stop(id, name) {
   await core(["kill", terminal.address]);
 }
 
-// Shows a prompt run's live agent, over the tab (its window can keep it as a tab). One that
-// ended continues its session in a tab of the space that shows its folder, else a new one.
-export function openAgent(automation, meta) {
+// Reuse a live agent. Resume an ended session in a terminal that the window can embed.
+export async function sessionTerminal(automation, meta) {
   const terminal = agentTerminal(automation.id, meta.id);
-  if (terminal) return run(terminal.labels["herdr.space"] ? "agent.focus" : "terminal.peek", { terminal: terminal.address });
-  const path = meta.folder.replace(/^~(?=\/|$)/, home());
+  if (terminal) return terminal.address;
+  const path = (meta.folder ?? automation.folder).replace(/^~(?=\/|$)/, home());
   const argv = {
     claude: ["claude", "--resume", meta.session],
     codex: ["codex", "--no-daemon", "-c", `projects={${JSON.stringify(path)}={trust_level="trusted"}}`, "resume", meta.session],
     opencode: ["opencode", "--session", meta.session],
   }[meta.harness];
-  const space = spaces().find((s) => {
-    if (s.machine) return false;
-    const tabs = new Set(s.tabs.map((t) => t.id));
-    const cwd = panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
-    return cwd === path || cwd?.startsWith(`${path}/`);
-  });
-  if (space) run("tab.new", { space: space.id, folder: path, name: automation.name, argv });
-  else run("space.new", { folder: path, tab: automation.name, argv, machine: "" });
+  if (!meta.session || !argv) throw new Error("This run has no agent session to resume.");
+  const { address } = JSON.parse(await core(["run", "--bg", "--json", "--rm", "--no-notify", "--no-parent",
+    "--cwd", path, "--label", `automation.agent=${automation.id}`, "--label", `automation.run=${meta.id}`, "--", ...argv]));
+  return address;
 }
+
+// This is a chat message, not an answer to a blocking dialog.
+export const confirmSession = (address) => core(["send", address, "confirm"]);
 
 // ---- harnesses: the choices of the Git mod's New form (worktrees.json, written by Nix) ----
 
