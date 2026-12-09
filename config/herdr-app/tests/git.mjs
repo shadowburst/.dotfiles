@@ -36,10 +36,12 @@ const actions = new Map();
 const buttons = new Map();
 const lists = new Map();
 const text = [], icons = [];
+let capturedElements;
 let deferred = false;
 const element = (record = {}) => new Proxy({}, { get: (_target, method) => (...args) => {
   assert(!(deferred && method.startsWith("on_")), "Virtual rows must not install handlers during native layout");
   if (record && typeof record === "object") record[method] = args;
+  if (method === "id") capturedElements?.set(args[0], record);
   if (method === "child" && typeof args[0] === "string") text.push(args[0]);
   if (method === "on_action") actions.set(args[0], args[1]);
   if (method === "when" && args[0]) return args[1](element(record));
@@ -47,7 +49,8 @@ const element = (record = {}) => new Proxy({}, { get: (_target, method) => (...a
 } });
 context.window = { paint_path: element };
 const artwork = path => { icons.push(path); return element(); };
-const kit = module({ View: class {}, div: element, image: artwork, svg: artwork, PathBuilder: { stroke: element } });
+const kit = module({ View: class {}, div: element, image: artwork, svg: artwork,
+  PathBuilder: { stroke: element, fill: element }, Background: { linear_gradient: element } });
 const state = (opts = {}) => {
   const handlers = {};
   return { on(event, fn) { (handlers[event] ??= []).push(fn); }, emit(event, cx, data = {}) { for (const fn of handlers[event] ?? []) fn(data, cx); },
@@ -71,7 +74,7 @@ const herdr = module({
     commentWrites.push(path);
     return null;
   },
-  closeOverlay(id) { closedOverlays.push(id); }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return {}; },
+  closeOverlay(id) { closedOverlays.push(id); }, checking() { return false; }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return {}; },
   shared(key) { return testShared[key]; }, setShared(key, value) { testShared[key] = value; },
   machines() { return []; }, openOverlay(spec) { overlays.push(spec); return `o${overlays.length}`; }, async hc(args) {
     hcCalls.push(Array.from(args));
@@ -1684,6 +1687,51 @@ await shellsMod.evaluate();
 const tabsMod = new vm.SourceTextModule(await readFile(new URL("../mods/tabs-tasks/main.js", import.meta.url), "utf8"), { context });
 await tabsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr })[name]);
 await tabsMod.evaluate();
+// The overflow counts update after scrolling; the popup selects the hidden tab by ID.
+{
+  const Tabs = tabsMod.namespace.default;
+  const savedProps = testProps;
+  testProps = undefined;
+  testSpaces = [{ active: true, tabs: ["left", "active", "right"].map(id =>
+    ({ id, active: id === "active", named: true, name: id })) }];
+  const scheduled = [];
+  const cx = { notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }),
+    timer: { every() {}, after(_ms, fn) { scheduled.push(fn); return {}; } }, spawn() {} };
+  const bar = new Tabs();
+  bar.init({}, cx);
+  let offset = 65, viewportWidth = 100;
+  bar.scroll = { offset: () => ({ x: offset }), viewport_size: () => ({ width: viewportWidth }), scroll_to_item() {} };
+  capturedElements = new Map();
+  bar.render(cx);
+  for (const { id } of testSpaces[0].tabs) capturedElements.get(`tab-slot-${id}`).on_size_change[0]({ width: 65 }, cx);
+  scheduled.shift()(cx);
+  bar.render(cx);
+  assert.equal(capturedElements.get("more-left-button").child[0], "‹ 1");
+  assert.equal(capturedElements.get("more-right-button").child[0], "1 ›");
+  capturedElements.get("more-right-button").on_click[0]();
+  const popup = overlays.pop();
+  assert.equal(popup.mod, "tabs-tasks");
+  testProps = { ...popup.props, overlay: "overflow" };
+  const menu = new Tabs();
+  menu.init(testProps, cx);
+  menu.render(cx);
+  const callCount = calls.length;
+  capturedElements.get("hidden-tabs").on_key_down[0]({ key: "enter" }, cx);
+  assert.equal(closedOverlays.pop(), "overflow");
+  assert.equal(calls.at(-1).command, "tab.select");
+  assert.equal(calls.at(-1).args.id, "right");
+  calls.length = callCount;
+  testProps = savedProps;
+  offset = 0;
+  viewportWidth = 195;
+  capturedElements.get("tab-scroll").on_size_change[0]({}, cx);
+  scheduled.shift()(cx);
+  capturedElements.clear();
+  bar.render(cx);
+  assert(!capturedElements.has("more-left-button") && !capturedElements.has("more-right-button"),
+    "Overflow counts disappear when all tabs fit");
+  capturedElements = undefined;
+}
 const { shells: shellList, sections: shellSections } = shellsData.namespace;
 const shellKeys = () => Array.from(shellList(), (s) => s.key);
 delete testShared["tasks.records"];
