@@ -9,6 +9,7 @@ export async function startCreation(spec, repo, cfg, space) {
   const title = `New worktree · ${repo.name || repo.root.split("/").pop()}`;
   // Shells shows the branch once this label exists.
   const labels = { "task.kind": "worktree", "task.title": title, "task.state": "running",
+    ...(!spec.prompt ? { "task.open-space": "1" } : {}),
     ...(spec.branch ? { "task.branch": spec.branch } : {}), ...(space ? { "shells.space": space } : {}) };
   const task = { ...spec, root: repo.root,
     naming: repo.machine ? ["textgen"] : cfg?.naming_command,

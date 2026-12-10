@@ -1875,6 +1875,60 @@ assert.equal(calls.filter((c) => c.command === "space.close").length, 1, "Follow
 }
 console.log("Tasks: generic jobs, running/ready/failed states, one notification, placement, follow-up commands, and quiet tasks passed.");
 
+// Opening a branch without a checkout creates a space when its setup terminal exits.
+{
+  const popup = new main.namespace.default();
+  Object.assign(popup, {
+    repo: { root, machine: "server" }, rows: [{ branch: "topic", spaces: [] }], def: "main",
+    filter: state(), cursor: 0, saveDraft() {},
+  });
+  const pending = [];
+  const cx = { notify() {}, spawn(fn) { pending.push(fn(cx)); } };
+  const settle = async () => { while (pending.length) await Promise.all(pending.splice(0)); };
+  const poll = new shellsMod.namespace.default();
+  poll.placed = {};
+  testShared["tasks.records"] = {};
+  testSpaces = [{ id: "local", folder: "/worktrees/topic", tabs: [] }];
+  testPanes = []; testTerminals = []; calls = [];
+
+  popup.listKey("enter", cx);
+  await settle();
+  const address = "server/t99";
+  const labels = { ...testShared["tasks.records"][address].labels, "task.state": "ready", "task.path": "/worktrees/topic" };
+  const task = { address, state: "live", labels };
+  testTerminals = [task];
+  const before = hcCalls.length;
+  taskTabs.syncTasks(cx);
+  await settle();
+  poll.poll(cx);
+  await settle();
+
+  testTerminals = [];
+  taskFinalStates[address] = { state: "finished", exit_code: 0, labels };
+  taskTabs.syncTasks(cx);
+  await settle();
+  poll.poll(cx);
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    { command: "space.new", args: { folder: "/worktrees/topic", machine: "server" } },
+  ], "The first Open shows the new checkout on its machine after successful setup");
+  assert(!hcCalls.slice(before).some(args => args[0] === "label"), "A checkout without an agent never adopts its temporary setup terminal");
+  poll.poll(cx);
+  await settle();
+  assert.equal(calls.length, 1, "A finished checkout opens its space only once");
+
+  testSpaces.push({ id: "server/topic", machine: "server", folder: "/worktrees/topic", tabs: [] });
+  const records = testShared["tasks.records"];
+  records["server/reopened"] = { ...records[address], address: "server/reopened" };
+  records["server/failed-open"] = { ...records[address], address: "server/failed-open", exit_code: 1 };
+  poll.poll(cx);
+  await settle();
+  assert.equal(calls.length, 2, "Only the successful setup opens a space");
+  assert.equal(calls.at(-1).command, "space.select", "Reuse a space opened while setup was finishing");
+  assert.equal(calls.at(-1).args.id, "server/topic");
+  delete taskFinalStates[address];
+}
+
 // Shells: places, the dialog, its reopening when the shown shell ends, and the toggle.
 {
   testSpaces = [{ id: "sp-a", name: "a", tabs: [{ id: "tb-1", name: "1" }, { id: "tb-2", name: "2" }] }, { id: "sp-b", name: "b", tabs: [{ id: "tb-3", name: "3" }] }];

@@ -79,7 +79,7 @@
     {
       "id": "work",
       "type": "column",
-      "background": "chrome",
+      "background": "background",
       "children": [
         {
           "id": "tabs",
@@ -103,7 +103,7 @@
               "background": "background",
               "corners": {
                 "radii": [11, 11, 11, 11],
-                "outside": "chrome"
+                "outside": "background"
               },
               "children": [
                 {

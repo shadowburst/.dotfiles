@@ -4,7 +4,7 @@
 // Each one belongs to the tab its parent chain reaches, else to the space a launcher named
 // (label `shells.space`), else to no place ("Everywhere"). No UI here.
 
-import { closeOverlay, exec, hc, home, openOverlay, panes, setShared, shared, spaces, terminals } from "herdr";
+import { closeOverlay, exec, hc, home, openOverlay, panes, run, setShared, shared, spaces, terminals } from "herdr";
 import { modelOf } from "./children.js";
 
 export const MOD = "shells";
@@ -225,8 +225,7 @@ export async function dismiss(s) {
   await hc(["rm", s.address]);
 }
 
-// A ready worktree's agent goes into a tab: the space already showing its worktree, else a new one.
-// Herdr adopts any terminal with these labels.
+// An agent gets a tab in its worktree's space. A plain checkout opens that space directly.
 export async function placeTask(task) {
   const machine = task.address.includes("/") ? task.address.split("/")[0] : null;
   const path = task.labels["task.path"];
@@ -236,6 +235,12 @@ export async function placeTask(task) {
     const cwd = panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
     return cwd === path || cwd?.startsWith(`${path}/`);
   });
+  if (task.labels["task.open-space"]) {
+    if (existing) run("space.select", { id: existing.id });
+    else run("space.new", { folder: path, machine: machine ?? "" });
+    return;
+  }
+  // Herdr adopts a live terminal with these labels.
   const id = `${task.address.replaceAll("/", "-")}-${task.created_ms ?? task.created}`;
   const space = existing?.id.split("/").at(-1) ?? `sp-task-${id}`;
   const result = await hc(["label", task.address, `herdr.space=${space}`, `herdr.tab=tb-task-${id}`]);

@@ -147,17 +147,22 @@ export default class Shells extends View {
     });
   }
 
-  // A ready worktree's agent goes into a tab by itself, once: closing that tab later is the person's choice.
+  // Place each worktree once. A plain checkout gets a shell after its setup terminal exits.
   poll(cx) {
     if (!shared("shells.overlay")) tidyViewers();
     // Their finished terminals go with the old records.
     const old = prune();
     if (old.length) cx.spawn(async () => { for (const address of old) await hc(["rm", address]); });
-    const live = new Set(terminals().filter((t) => t.state !== "finished").map((t) => t.address));
-    const ready = Object.values(shared("tasks.records") ?? {}).filter((t) => t.labels?.["task.kind"] === "worktree" && live.has(t.address)
-      && t.labels["task.state"] === "ready" && !t.labels["herdr.space"] && !this.placed[t.address]);
-    const fresh = terminals().filter((t) => t.labels?.["task.kind"] === "worktree" && live.has(t.address)
-      && t.labels["task.state"] === "ready" && !t.labels["herdr.space"] && !this.placed[t.address] && !ready.some((r) => r.address === t.address));
+    const live = new Map(terminals().filter((t) => t.state !== "finished").map((t) => [t.address, t]));
+    const unplaced = (t) => t.labels?.["task.kind"] === "worktree" && t.labels["task.state"] === "ready"
+      && !t.labels["herdr.space"] && !this.placed[t.address];
+    const ready = Object.values(shared("tasks.records") ?? {}).filter((t) => {
+      if (!unplaced(t)) return false;
+      if (!t.labels["task.open-space"]) return live.has(t.address);
+      return t.state === "finished" && t.exit_code === 0 && Boolean(t.labels["task.path"]);
+    });
+    const fresh = [...live.values()].filter((t) => unplaced(t) && !t.labels["task.open-space"]
+      && !ready.some((r) => r.address === t.address));
     const todo = [...ready, ...fresh];
     if (!todo.length) return;
     for (const task of todo) this.placed[task.address] = true;
