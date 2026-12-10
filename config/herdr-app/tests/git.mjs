@@ -10,7 +10,7 @@ let failTaskStart, calls, jobs;
 let testSpaces = [], testPanes = [], testFocus = null;
 let testAgents = [], fixtureRoot, fixtureItems, historyGate, remoteGate;
 let testTerminals = [], testProps;
-let testPanel, testPanelBody, testLayout;
+let testPanel, testPanelBody, testLayout, testTheme = {};
 const taskNotices = [];
 const taskFinalStates = {};
 const gitCalls = [];
@@ -74,7 +74,7 @@ const herdr = module({
     commentWrites.push(path);
     return null;
   },
-  closeOverlay(id) { closedOverlays.push(id); }, checking() { return false; }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return {}; },
+  closeOverlay(id) { closedOverlays.push(id); }, checking() { return false; }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return testTheme; },
   shared(key) { return testShared[key]; }, setShared(key, value) { testShared[key] = value; },
   machines() { return []; }, openOverlay(spec) { overlays.push(spec); return `o${overlays.length}`; }, async hc(args) {
     hcCalls.push(Array.from(args));
@@ -1692,8 +1692,12 @@ await tabsMod.evaluate();
   const Tabs = tabsMod.namespace.default;
   const savedProps = testProps;
   testProps = undefined;
-  testSpaces = [{ active: true, tabs: ["left", "active", "right"].map(id =>
-    ({ id, active: id === "active", named: true, name: id, status: id === "left" ? "working" : "idle" })) }];
+  testTheme = { working: "#f9e2af", blocked: "#f38ba8", done: "#89b4fa", hover: "#313244" };
+  testSpaces = [{ active: true, tabs: [
+    { id: "left", active: false, named: true, name: "left", status: "working" },
+    { id: "active", active: true, named: true, name: "active", status: "idle" },
+    { id: "right", active: false, named: true, name: "right", status: null },
+  ] }];
   const scheduled = [];
   const cx = { notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }),
     timer: { every() {}, after(_ms, fn) { scheduled.push(fn); return {}; } }, spawn() {} };
@@ -1714,13 +1718,34 @@ await tabsMod.evaluate();
   assert(testSpaces[0].tabs.every(({ id }) => capturedElements.get(`tab-slot-${id}`).flex_1), "Each tab gets an equal share");
   assert(!capturedElements.has("close-active"), "Selection alone does not show the close button");
   assert(capturedElements.get("tab-left").justify_center, "The program icon and title are centered");
-  const statusRight = capturedElements.get("tab-status-left").right[0];
+  assert(!capturedElements.has("tab-status-left"), "Status no longer takes space beside the title");
+  assert.equal(capturedElements.get("tab-left").accessibility_label[0], "left · Working");
+  assert.equal(capturedElements.get("tab-outline-left").border_color[0], testTheme.working);
+  assert.equal(capturedElements.get("tab-outline-left").loop[0], "opacity");
+  assert.deepEqual(capturedElements.get("tab-outline-left").rounded_t, capturedElements.get("tab-left").rounded_t);
+  assert.equal(capturedElements.get("tab-outline-left").inset[0], 0, "The outline follows the outer edge of the tab");
+  assert.equal(capturedElements.get("tab-outline-left").border_t[0], 2);
+  assert(!capturedElements.get("tab-outline-left").border, "The status line only draws on the top edge");
+  assert(!capturedElements.get("tab-outline-left").bg, "The outline does not cover the tab background");
+  assert(!capturedElements.has("tab-outline-active"), "An idle tab has no status outline");
+  assert(!capturedElements.has("tab-outline-right"), "A regular terminal has no status outline");
+  for (const status of ["blocked", "done"]) {
+    testSpaces[0].tabs[0].status = status;
+    render();
+    assert.equal(capturedElements.get("tab-outline-left").border_color[0], testTheme[status]);
+    assert(!capturedElements.get("tab-outline-left").loop, "Only working tabs pulse");
+  }
+  testSpaces[0].tabs[0].status = "working";
+  capturedElements.get("tab-right").on_hover[0](true, cx);
+  render();
+  const terminalHover = capturedElements.get("tab-right").bg[0];
+  assert.equal(terminalHover, testTheme.hover);
   capturedElements.get("tab-left").on_hover[0](true, cx);
   render();
+  assert.equal(capturedElements.get("tab-left").bg[0], terminalHover, "A working tab uses the regular terminal hover color");
   const close = capturedElements.get("close-left");
   assert(close.absolute, "On hover, the inactive tab's close button overlays the title");
   assert(!close.bg, "The close button uses the tab's own background");
-  assert.equal(capturedElements.get("tab-status-left").right[0] - statusRight, close.size[0], "The indicator moves left by one button width");
   assert.deepEqual(slots(), initialSlots);
   const beforeClose = calls.length;
   close.on_mouse_down[1]({}, cx);
@@ -1767,6 +1792,7 @@ await tabsMod.evaluate();
   assert(!capturedElements.has("more-left-button") && !capturedElements.has("more-right-button"),
     "Overflow counts disappear when all tabs fit");
   capturedElements = undefined;
+  testTheme = {};
 }
 const { shells: shellList, sections: shellSections } = shellsData.namespace;
 const shellKeys = () => Array.from(shellList(), (s) => s.key);

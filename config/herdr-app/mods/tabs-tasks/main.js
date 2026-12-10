@@ -11,7 +11,7 @@ function find(node, id) {
   return null;
 }
 
-// A tab's status mark, also used by the panel buttons.
+// Status marks for the overflow menu and panel buttons.
 function statusMark(t, status) {
   if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(TAB_MARK_SIZE).flex_none().text_color(t.working).spin(900);
   if (status === "blocked" || status === "done") return div().size(6).flex_none().rounded(3).bg(t[status]);
@@ -44,11 +44,13 @@ function programInk(background) {
 }
 
 const TAB_HEIGHT = 35;
+const TAB_RADIUS = 9;
 const MIN_TAB_WIDTH = 180;
 const TAB_PADDING = 13;
 const TAB_CLOSE_SIZE = 20;
 const TAB_GAP = 7;
 const TAB_MARK_SIZE = 12;
+const TAB_STATUS_LABELS = { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" };
 const QUIET_GRACE_MS = 10000;
 
 export default class Tabs extends View {
@@ -219,16 +221,18 @@ export default class Tabs extends View {
     const compact = (this.rowWidth ?? Infinity) / zoom < 490;
     const item = (c, i) => {
       const lead = tabLead(c, allPanes);
-      const program = lead?.program, name = tabName(c, lead), mark = statusMark(t, c.status);
+      const program = lead?.program, name = tabName(c, lead);
+      const status = c.status;
+      const statusLabel = TAB_STATUS_LABELS[status];
+      const label = statusLabel ? `${name} · ${statusLabel}` : name;
       const joined = c.active && sheetColor;
       const ink = joined ? programInk(sheetColor) : c.active ? t.foreground : t.muted;
       const hovered = this.hoveredTab === c.id;
-      const statusRight = TAB_PADDING + (hovered ? TAB_CLOSE_SIZE : 0);
-      const labelInset = statusRight + (mark ? TAB_MARK_SIZE + TAB_GAP : 0);
-      const tab = h_flex().id(`tab-${c.id}`).relative().size_full().px(labelInset)
-        .rounded_t(9).items_center().justify_center().text_size(12.5)
+      const tab = h_flex().id(`tab-${c.id}`).relative().size_full().px(TAB_PADDING + (hovered ? TAB_CLOSE_SIZE : 0))
+        .rounded_t(TAB_RADIUS).items_center().justify_center().text_size(12.5)
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium())
-        .when(hovered && !c.active, el => el.bg(t.hover)).text_color(ink).tooltip(name)
+        .when(hovered && !c.active, el => el.bg(t.hover)).text_color(ink)
+        .role("tab").selected(c.active).accessibility_label(label).tooltip(label)
         .on_hover((over, cx) => {
           if (!over && this.hoveredTab !== c.id) return;
           this.hoveredTab = over ? c.id : null;
@@ -242,13 +246,14 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .when(Boolean(statusLabel) && status !== "idle", el => el.child(div().id(`tab-outline-${c.id}`).absolute().inset(0).rounded_t(TAB_RADIUS)
+          .border_t(2).border_color(t[status])
+          .when(status === "working", outline => outline.loop("opacity", { from: 0.38, to: 1, period: 1500 }))))
         .child(h_flex().min_w(0).gap(TAB_GAP).items_center()
           .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
             .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
           .child(div().min_w(0).truncate().child(name))
           .when(c.zoomed, el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent))))
-        .when(Boolean(mark), el => el.child(h_flex().id(`tab-status-${c.id}`).absolute().top(0).right(statusRight)
-          .h_full().items_center().child(mark)))
         .when(hovered, el => el.child(div().id(`close-${c.id}`).absolute().right(9).top((TAB_HEIGHT - TAB_CLOSE_SIZE) / 2).size(TAB_CLOSE_SIZE)
           .flex().items_center().justify_center().text_color(joined ? ink : t.dim)
           .when(!c.active, close => close.hover(s => s.text_color(ink))).cursor_pointer()
