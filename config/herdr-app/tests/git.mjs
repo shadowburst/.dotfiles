@@ -1687,7 +1687,7 @@ await shellsMod.evaluate();
 const tabsMod = new vm.SourceTextModule(await readFile(new URL("../mods/tabs-tasks/main.js", import.meta.url), "utf8"), { context });
 await tabsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr })[name]);
 await tabsMod.evaluate();
-// Tab slots stay fixed on hover and selection. Overflow lists hidden tabs by ID.
+// Tabs share the strip and stay fixed on hover and selection. Overflow lists hidden tabs by ID.
 {
   const Tabs = tabsMod.namespace.default;
   const savedProps = testProps;
@@ -1704,22 +1704,23 @@ await tabsMod.evaluate();
   capturedElements = new Map();
   const slots = () => testSpaces[0].tabs.map(({ id }) => {
     const slot = capturedElements.get(`tab-slot-${id}`);
-    return [slot.w?.[0], slot.px?.[0]];
+    return [slot.min_w[0], slot.px[0]];
   });
   const render = () => { capturedElements.clear(); bar.render(cx); };
   bar.render(cx);
   const initialSlots = slots();
   const [width] = initialSlots[0];
   assert(width > 0 && initialSlots.every(([w, padding]) => w === width && padding === initialSlots[0][1]));
+  assert(testSpaces[0].tabs.every(({ id }) => capturedElements.get(`tab-slot-${id}`).flex_1), "Each tab gets an equal share");
   assert(!capturedElements.has("close-active"), "Selection alone does not show the close button");
-  assert(!capturedElements.get("tab-left").pr, "The loading indicator can sit at the right edge");
+  assert(capturedElements.get("tab-left").justify_center, "The program icon and title are centered");
+  const statusRight = capturedElements.get("tab-status-left").right[0];
   capturedElements.get("tab-left").on_hover[0](true, cx);
   render();
   const close = capturedElements.get("close-left");
   assert(close.absolute, "On hover, the inactive tab's close button overlays the title");
   assert(!close.bg, "The close button uses the tab's own background");
-  const hoveredTab = capturedElements.get("tab-left");
-  assert.equal(hoveredTab.pr[0] - hoveredTab.px[0], close.size[0], "The indicator moves left by one button width");
+  assert.equal(capturedElements.get("tab-status-left").right[0] - statusRight, close.size[0], "The indicator moves left by one button width");
   assert.deepEqual(slots(), initialSlots);
   const beforeClose = calls.length;
   close.on_mouse_down[1]({}, cx);
@@ -1735,6 +1736,7 @@ await tabsMod.evaluate();
   assert.deepEqual(slots(), initialSlots);
   offset = width;
   viewportWidth = width * 1.5;
+  capturedElements.get("tab-strip").on_size_change[0]({ width: viewportWidth }, cx);
   scheduled.shift()(cx);
   render();
   assert.equal(capturedElements.get("more-left-button").child[0], "‹ 1");
@@ -1754,6 +1756,10 @@ await tabsMod.evaluate();
   calls.length = callCount;
   testProps = savedProps;
   offset = 0;
+  capturedElements.get("tab-strip").on_size_change[0]({ width: width * 3 }, cx);
+  render();
+  assert(!capturedElements.has("more-left-button") && !capturedElements.has("more-right-button"),
+    "Overflow buttons cannot keep themselves visible when the strip has room");
   viewportWidth = width * 3;
   capturedElements.get("tab-scroll").on_size_change[0]({}, cx);
   scheduled.shift()(cx);

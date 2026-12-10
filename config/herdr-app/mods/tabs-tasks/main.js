@@ -13,7 +13,7 @@ function find(node, id) {
 
 // A tab's status mark, also used by the panel buttons.
 function statusMark(t, status) {
-  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900);
+  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(TAB_MARK_SIZE).flex_none().text_color(t.working).spin(900);
   if (status === "blocked" || status === "done") return div().size(6).flex_none().rounded(3).bg(t[status]);
   return null;
 }
@@ -44,9 +44,11 @@ function programInk(background) {
 }
 
 const TAB_HEIGHT = 35;
-const TAB_WIDTH = 210;
+const MIN_TAB_WIDTH = 180;
 const TAB_PADDING = 13;
 const TAB_CLOSE_SIZE = 20;
+const TAB_GAP = 7;
+const TAB_MARK_SIZE = 12;
 const QUIET_GRACE_MS = 10000;
 
 export default class Tabs extends View {
@@ -143,10 +145,11 @@ export default class Tabs extends View {
       const view = this.scroll.viewport_size().width;
       if (view <= 0) return;
       const left = [], right = [];
+      const width = Math.max(MIN_TAB_WIDTH, view / this.shownTabs.length);
       for (const [i, { id }] of this.shownTabs.entries()) {
-        const x = i * TAB_WIDTH;
+        const x = i * width;
         if (x + 1 < offset) left.push(id);
-        else if (x + TAB_WIDTH > offset + view + 1) right.push(id);
+        else if (x + width > offset + view + 1) right.push(id);
       }
       if (String(left) === String(this.overflow[0]) && String(right) === String(this.overflow[1])) return;
       this.overflow = [left, right];
@@ -220,8 +223,10 @@ export default class Tabs extends View {
       const joined = c.active && sheetColor;
       const ink = joined ? programInk(sheetColor) : c.active ? t.foreground : t.muted;
       const hovered = this.hoveredTab === c.id;
-      const tab = h_flex().id(`tab-${c.id}`).relative().size_full().px(TAB_PADDING).gap(7).rounded_t(9).items_center().text_size(12.5)
-        .when(hovered, el => el.pr(TAB_PADDING + TAB_CLOSE_SIZE))
+      const statusRight = TAB_PADDING + (hovered ? TAB_CLOSE_SIZE : 0);
+      const labelInset = statusRight + (mark ? TAB_MARK_SIZE + TAB_GAP : 0);
+      const tab = h_flex().id(`tab-${c.id}`).relative().size_full().px(labelInset)
+        .rounded_t(9).items_center().justify_center().text_size(12.5)
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium())
         .when(hovered, el => el.bg(joined || t.hover)).text_color(ink).tooltip(name)
         .on_hover((over, cx) => {
@@ -237,11 +242,13 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
-          .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
-        .child(div().flex_1().min_w(0).truncate().child(name))
-        .when(c.zoomed, el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
-        .when(Boolean(mark), el => el.child(mark))
+        .child(h_flex().min_w(0).gap(TAB_GAP).items_center()
+          .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
+            .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
+          .child(div().min_w(0).truncate().child(name))
+          .when(c.zoomed, el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent))))
+        .when(Boolean(mark), el => el.child(h_flex().id(`tab-status-${c.id}`).absolute().top(0).right(statusRight)
+          .h_full().items_center().child(mark)))
         .when(hovered, el => el.child(div().id(`close-${c.id}`).absolute().right(9).top((TAB_HEIGHT - TAB_CLOSE_SIZE) / 2).size(TAB_CLOSE_SIZE)
           .flex().items_center().justify_center().text_color(joined ? ink : t.dim)
           .hover(s => s.text_color(ink)).cursor_pointer()
@@ -249,7 +256,7 @@ export default class Tabs extends View {
           .on_mouse_down("left", stop)
           .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
           .child(svg("mods/pane/close.svg").size(12))));
-      return h_flex().id(`tab-slot-${c.id}`).relative().w(TAB_WIDTH).h(TAB_HEIGHT).px(9).flex_none()
+      return h_flex().id(`tab-slot-${c.id}`).relative().flex_1().min_w(MIN_TAB_WIDTH).h(TAB_HEIGHT).px(9)
         .when(c.active, el => el.child(foot("left").left(0)).child(foot("right").right(0)))
         .child(tab);
     };
@@ -285,7 +292,9 @@ export default class Tabs extends View {
       .when(compact || Boolean(words), el => el.tooltip(words ? `${label}: ${words}` : label))
       .child(svg(icon).size(14)).when(!compact, el => el.child(label))
       .when(Boolean(status), el => el.child(statusMark(t, status)));
-    const [left, right] = this.overflow.map(side => side.filter(id => ids.has(id)));
+    // Measure outside the scroll area so overflow buttons cannot keep themselves visible.
+    const [left, right] = (this.stripWidth ?? Infinity) / zoom < shown.length * MIN_TAB_WIDTH
+      ? this.overflow.map(side => side.filter(id => ids.has(id))) : [[], []];
     const more = (side, hidden) => h_flex().id(`more-${side}`).self_end().h(TAB_HEIGHT).px(4).flex_none().items_center()
       .child(h_flex().id(`more-${side}-button`).h(22).px(7).items_center().rounded(11).text_size(11.5).font_medium()
         .bg(t.raised).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -314,23 +323,28 @@ export default class Tabs extends View {
         if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next");
         this.measureTabs(cx);
       })
-      .when(left.length > 0, el => el.child(more("left", left)))
-      .child(div().relative().flex_initial().min_w(0).h_full()
-        .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
-          .on_size_change((_size, cx) => {
-            if (active >= 0) {
-              this.scroll.scroll_to_item(active);
-              cx.notify();
-            }
-            this.measureTabs(cx);
-          }).children(shown.map(item)))
-        .when(left.length > 0, el => el.child(fade("left")))
-        .when(right.length > 0, el => el.child(fade("right"))))
-      .when(right.length > 0, el => el.child(more("right", right)))
+      .when(shown.length > 0, el => el.child(h_flex().id("tab-strip").flex_1().min_w(0).h_full()
+        .on_size_change(({ width }, cx) => {
+          this.stripWidth = width;
+          cx.notify();
+        })
+        .when(left.length > 0, strip => strip.child(more("left", left)))
+        .child(div().relative().flex_1().min_w(0).h_full()
+          .child(h_flex().id("tab-scroll").size_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
+            .on_size_change((_size, cx) => {
+              if (active >= 0) {
+                this.scroll.scroll_to_item(active);
+                cx.notify();
+              }
+              this.measureTabs(cx);
+            }).children(shown.map(item)))
+          .when(left.length > 0, scroll => scroll.child(fade("left")))
+          .when(right.length > 0, scroll => scroll.child(fade("right"))))
+        .when(right.length > 0, strip => strip.child(more("right", right)))))
       .child(h_flex().self_end().h(TAB_HEIGHT).flex_none().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab",
           () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-      .child(div().flex_1())
+      .when(shown.length === 0, el => el.child(div().flex_1()))
       .child(h_flex().self_end().h(TAB_HEIGHT).flex_none().items_center()
         .child(modButton("shells", "Shells", "mods/workspace-chrome/terminal.svg", state("tasks", running, waiting)))
         .child(modButton("automations", "Automations", "mods/automations/timer.svg", state("automations", activeRuns - asking, asking)))
