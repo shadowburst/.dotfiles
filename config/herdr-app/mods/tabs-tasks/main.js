@@ -228,7 +228,7 @@ export default class Tabs extends View {
       const tab = h_flex().id(`tab-${c.id}`).relative().size_full().px(labelInset)
         .rounded_t(9).items_center().justify_center().text_size(12.5)
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium())
-        .when(hovered, el => el.bg(joined || t.hover)).text_color(ink).tooltip(name)
+        .when(hovered && !c.active, el => el.bg(t.hover)).text_color(ink).tooltip(name)
         .on_hover((over, cx) => {
           if (!over && this.hoveredTab !== c.id) return;
           this.hoveredTab = over ? c.id : null;
@@ -251,7 +251,7 @@ export default class Tabs extends View {
           .h_full().items_center().child(mark)))
         .when(hovered, el => el.child(div().id(`close-${c.id}`).absolute().right(9).top((TAB_HEIGHT - TAB_CLOSE_SIZE) / 2).size(TAB_CLOSE_SIZE)
           .flex().items_center().justify_center().text_color(joined ? ink : t.dim)
-          .hover(s => s.text_color(ink)).cursor_pointer()
+          .when(!c.active, close => close.hover(s => s.text_color(ink))).cursor_pointer()
           .role("button").accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop)
           .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
