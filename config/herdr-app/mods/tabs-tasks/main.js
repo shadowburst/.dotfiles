@@ -44,6 +44,9 @@ function programInk(background) {
 }
 
 const TAB_HEIGHT = 35;
+const TAB_WIDTH = 210;
+const TAB_PADDING = 13;
+const TAB_CLOSE_SIZE = 20;
 const QUIET_GRACE_MS = 10000;
 
 export default class Tabs extends View {
@@ -57,7 +60,6 @@ export default class Tabs extends View {
       return;
     }
     this.pressed = null;
-    this.widths = new Map();
     this.overflow = [[], []];
     if (checking()) return;
     this.taskSeen = JSON.parse(localStorage.getItem("task-notices") || "{}");
@@ -141,13 +143,10 @@ export default class Tabs extends View {
       const view = this.scroll.viewport_size().width;
       if (view <= 0) return;
       const left = [], right = [];
-      let x = 0;
-      for (const { id } of this.shownTabs) {
-        const width = this.widths.get(id);
-        if (width === undefined) return;
+      for (const [i, { id }] of this.shownTabs.entries()) {
+        const x = i * TAB_WIDTH;
         if (x + 1 < offset) left.push(id);
-        else if (x + width > offset + view + 1) right.push(id);
-        x += width;
+        else if (x + TAB_WIDTH > offset + view + 1) right.push(id);
       }
       if (String(left) === String(this.overflow[0]) && String(right) === String(this.overflow[1])) return;
       this.overflow = [left, right];
@@ -202,7 +201,6 @@ export default class Tabs extends View {
     if (this.selected !== selected || this.order !== order) {
       this.selected = selected;
       this.order = order;
-      for (const id of this.widths.keys()) if (!ids.has(id)) this.widths.delete(id);
       if (active >= 0) this.scroll.scroll_to_item(active);
       this.measureTabs(cx);
     }
@@ -221,34 +219,38 @@ export default class Tabs extends View {
       const program = lead?.program, name = tabName(c, lead), mark = statusMark(t, c.status);
       const joined = c.active && sheetColor;
       const ink = joined ? programInk(sheetColor) : c.active ? t.foreground : t.muted;
-      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(compact ? 6 : 13).gap(7).rounded_t(9).items_center().flex_none().text_size(12.5)
+      const hovered = this.hoveredTab === c.id;
+      const tab = h_flex().id(`tab-${c.id}`).relative().size_full().px(TAB_PADDING).gap(7).rounded_t(9).items_center().text_size(12.5)
+        .when(hovered, el => el.pr(TAB_PADDING + TAB_CLOSE_SIZE))
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium())
-        .when(!joined, el => el.hover(s => s.bg(t.hover))).text_color(ink).tooltip(name)
+        .when(hovered, el => el.bg(joined || t.hover)).text_color(ink).tooltip(name)
+        .on_hover((over, cx) => {
+          if (!over && this.hoveredTab !== c.id) return;
+          this.hoveredTab = over ? c.id : null;
+          cx.notify();
+        })
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
-          if (from && from !== c.id && ids.has(from)) run("tab.move", { id: from, index: i + 1 });
+          if (!from) return;
+          if (from !== c.id && ids.has(from)) run("tab.move", { id: from, index: i + 1 });
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
-        .child(div().max_w(compact ? 90 : 170).truncate().child(name))
+        .child(div().flex_1().min_w(0).truncate().child(name))
         .when(c.zoomed, el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
         .when(Boolean(mark), el => el.child(mark))
-        .when(c.active, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(joined ? ink : t.dim)
-          .hover(s => s.text_color(ink)).accessibility_label("Close tab").tooltip("Close tab")
-          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
-      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).flex_none()
-        .on_size_change(({ width }, cx) => {
-          this.widths.set(c.id, width / zoom);
-          if (i <= active) {
-            this.scroll.scroll_to_item(active);
-            cx.notify();
-          }
-          this.measureTabs(cx);
-        })
-        .when(c.active, el => el.px(9).child(foot("left").left(0)).child(foot("right").right(0)))
+        .when(hovered, el => el.child(div().id(`close-${c.id}`).absolute().right(9).top((TAB_HEIGHT - TAB_CLOSE_SIZE) / 2).size(TAB_CLOSE_SIZE)
+          .flex().items_center().justify_center().text_color(joined ? ink : t.dim)
+          .hover(s => s.text_color(ink)).cursor_pointer()
+          .role("button").accessibility_label("Close tab").tooltip("Close tab")
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
+          .child(svg("mods/pane/close.svg").size(12))));
+      return h_flex().id(`tab-slot-${c.id}`).relative().w(TAB_WIDTH).h(TAB_HEIGHT).px(9).flex_none()
+        .when(c.active, el => el.child(foot("left").left(0)).child(foot("right").right(0)))
         .child(tab);
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
