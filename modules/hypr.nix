@@ -12,7 +12,6 @@ _: {
 
       home.packages = with pkgs; [
         gnome-calculator
-        hyprpicker
         hyprshot
         pavucontrol
         socat

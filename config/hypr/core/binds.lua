@@ -68,4 +68,3 @@ hl.bind("XF86Calculator", hl.dsp.exec_cmd("uwsm app -- gnome-calculator"))
 
 -- Other.
 hl.bind("CTRL + ALT + delete", hl.dsp.exec_cmd("hyprctl kill"))
-hl.bind(mod .. " + p", hl.dsp.exec_cmd("hyprpicker -a"))

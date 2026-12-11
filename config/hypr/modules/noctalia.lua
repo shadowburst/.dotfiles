@@ -37,7 +37,8 @@ hl.bind(mod .. " + CTRL + Space", hl.dsp.exec_cmd("noctalia msg media toggle"))
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("noctalia msg brightness-down"))
 hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("noctalia msg brightness-up"))
 
--- Screenshots.
+-- Screen capture.
+hl.bind(mod .. " + p", hl.dsp.exec_cmd("noctalia msg color-pick"))
 hl.bind("print", hl.dsp.exec_cmd("noctalia msg screenshot-region"))
 hl.bind("CTRL + print", hl.dsp.exec_cmd("noctalia msg screenshot-fullscreen pick"))
 hl.bind(mod .. " + SHIFT + S", hl.dsp.exec_cmd("noctalia msg screenshot-region"))
