@@ -101,8 +101,7 @@ export default class Tabs extends View {
           const labels = task.labels || {};
           if (!labels["task.kind"] || this.taskSeen[task.address] || (!["ready", "failed"].includes(labels["task.state"]) && task.state !== "finished")) continue;
           const failed = labels["task.state"] === "failed" || (task.state === "finished" && task.exit_code !== 0);
-          // A quiet task (task.quiet, e.g. a Git popup action) has no Tasks entry of its own:
-          // no mark on its button, and a notification only if it fails.
+          // A quiet task (e.g. a Git popup action) leaves no completion mark and only notifies on failure.
           const quiet = Boolean(labels["task.quiet"]);
           this.taskSeen[task.address] = quiet ? Date.now() : true;
           localStorage.setItem("task-notices", JSON.stringify(this.taskSeen));
@@ -270,13 +269,11 @@ export default class Tabs extends View {
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(inset, (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : inset;
-    // What Shells lists as in progress: sub-agents at work (OpenCode's too) and running tasks.
-    // A plain program (a dev server) runs all the time: it is no progress.
+    // Count live terminals listed in Shells, plus OpenCode sub-agents that are working.
     const placed = new Set(allPanes.map(p => p.terminal));
     const loose = terminals().filter((x) => x.state === "live" && !placed.has(x.address) && !x.labels?.["shells.session"]);
     const children = shared("shells.children") ?? [];
-    const running = loose.filter((x) => x.status === "working" || (x.status == null && x.labels?.["task.kind"] && !["ready", "failed"].includes(x.labels["task.state"]))).length
-      + children.filter((c) => c.status === "working").length;
+    const activeShells = loose.length + children.filter((c) => c.status === "working").length;
     const waiting = loose.filter((x) => ["blocked", "error"].includes(x.status)).length + children.filter((c) => c.status === "blocked").length;
     // A prompt's run has a runner and an agent; the agent can also work after its run ended.
     const automations = terminals().filter((x) => x.state !== "finished" && (x.labels?.["automation.id"]
@@ -284,19 +281,21 @@ export default class Tabs extends View {
     const activeRuns = new Set(automations.map((x) => `${x.labels["automation.id"] ?? x.labels["automation.agent"]}/${x.labels["automation.run"]}`)).size;
     const asking = automations.filter((x) => x.labels["automation.agent"] && x.status === "blocked").length;
     // Most urgent first, as in Spaces: needs the person, finished, working.
-    const state = (id, working, blocked = 0) => {
+    const state = (id, count, blocked, { ongoing = false } = {}) => {
       const ended = shared(`${id}.ended`);
-      const words = [blocked && `${blocked} needs you`, ended && { done: "Done", blocked: "Failed" }[ended], working && `${working} working`];
-      return { status: blocked ? "blocked" : ended ?? (working ? "working" : null), words: words.filter(Boolean).join(" · ") };
+      const status = blocked ? "blocked" : ended ?? (count ? "working" : null);
+      const words = [blocked && `${blocked} needs you`, ended && { done: "Done", blocked: "Failed" }[ended], count && `${count} ${ongoing ? "active" : "working"}`];
+      return { status, words: words.filter(Boolean).join(" · "), showSpinner: ongoing && count > 0 && status !== "working" };
     };
-    const modButton = (id, label, icon, { status, words }) => h_flex().id(id).h(28).px(compact ? 5 : 9).gap(6).flex_none().items_center().rounded(7)
+    const modButton = (id, label, icon, { status, words, showSpinner }) => h_flex().id(id).h(28).px(compact ? 5 : 9).gap(6).flex_none().items_center().rounded(7)
       .text_size(12.5).bg(shared(`${id}.overlay`) ? t.selected : t.chrome).text_color(shared(`${id}.overlay`) ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(() => run("mod.open", { name: id }))
       .accessibility_label(words ? `${label}: ${words}` : label)
       .when(compact || Boolean(words), el => el.tooltip(words ? `${label}: ${words}` : label))
       .child(svg(icon).size(14)).when(!compact, el => el.child(label))
-      .when(Boolean(status), el => el.child(statusMark(t, status)));
+      .when(Boolean(status), el => el.child(statusMark(t, status)))
+      .when(showSpinner, el => el.child(statusMark(t, "working")));
     // Measure outside the scroll area so overflow buttons cannot keep themselves visible.
     const [left, right] = (this.stripWidth ?? Infinity) / zoom < shown.length * MIN_TAB_WIDTH
       ? this.overflow.map(side => side.filter(id => ids.has(id))) : [[], []];
@@ -351,7 +350,7 @@ export default class Tabs extends View {
           () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .when(shown.length === 0, el => el.child(div().flex_1()))
       .child(h_flex().self_end().h(TAB_HEIGHT).flex_none().items_center()
-        .child(modButton("shells", "Shells", "mods/workspace-chrome/terminal.svg", state("tasks", running, waiting)))
+        .child(modButton("shells", "Shells", "mods/workspace-chrome/terminal.svg", state("tasks", activeShells, waiting, { ongoing: true })))
         .child(modButton("automations", "Automations", "mods/automations/timer.svg", state("automations", activeRuns - asking, asking)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 4 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), captionSize, !windows))

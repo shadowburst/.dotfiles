@@ -1791,6 +1791,30 @@ await tabsMod.evaluate();
   render();
   assert(!capturedElements.has("more-left-button") && !capturedElements.has("more-right-button"),
     "Overflow counts disappear when all tabs fit");
+
+  const shellSpinner = () => {
+    icons.length = 0;
+    render();
+    return icons.includes("mods/workspace-chrome/spinner.svg");
+  };
+  const savedTerminals = testTerminals, savedPanes = testPanes, savedEnded = testShared["tasks.ended"];
+  delete testShared["tasks.ended"];
+  testPanes = [{ terminal: "pane" }];
+  const shell = { address: "shell", state: "live", labels: {} };
+  testTerminals = [shell];
+  assert(shellSpinner(), "A plain live shell keeps the Shells button spinning");
+  testTerminals.push({ address: "server", state: "live", labels: {} });
+  shell.state = "finished";
+  testShared["tasks.ended"] = "done";
+  assert(shellSpinner(), "A completed task does not hide remaining shell activity");
+  assert.equal(capturedElements.get("shells").accessibility_label[0], "Shells: Done · 1 active");
+  testTerminals = [shell, { address: "pane", state: "live" },
+    { address: "viewer", state: "live", labels: { "shells.session": "ses_viewed" } }];
+  assert(!shellSpinner(), "The spinner stops when the last shell in the list exits");
+  testTerminals = savedTerminals;
+  testPanes = savedPanes;
+  if (savedEnded === undefined) delete testShared["tasks.ended"];
+  else testShared["tasks.ended"] = savedEnded;
   capturedElements = undefined;
   testTheme = {};
 }
