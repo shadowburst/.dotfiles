@@ -23,9 +23,6 @@
 
     lerd.url = "github:lerd-env/lerd-nixos";
     lerd.inputs.nixpkgs.follows = "nixpkgs";
-
-    # shortcut: use the upstream build until our nixpkgs pin ships luciole.
-    luciole.url = "github:noctalia-dev/luciole/v1.0.0";
   };
 
   outputs =

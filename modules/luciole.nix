@@ -1,18 +1,9 @@
-{ inputs, ... }:
-{
+_: {
   flake.nixosModules.gui =
     { pkgs, ... }:
     {
-      # shortcut: remove this cache when we switch to pkgs.luciole.
-      nix.settings = {
-        extra-substituters = [ "https://noctalia.cachix.org" ];
-        extra-trusted-public-keys = [
-          "noctalia.cachix.org-1:pCOR47nnMEo5thcxNDtzWpOxNFQsBRglJzxWPp3dkU4="
-        ];
-      };
-
       xdg.portal = {
-        extraPortals = [ inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+        extraPortals = [ pkgs.luciole ];
         config.hyprland."org.freedesktop.impl.portal.FileChooser" = [
           "luciole"
           "gtk"
