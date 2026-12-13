@@ -213,9 +213,6 @@ export default class Tabs extends View {
     const sheetColor = (visiblePanes.find(p => p.zoomed) ?? (visiblePanes.length === 1 ? visiblePanes[0] : null))?.program_background;
     const foot = side => svg(`mods/sheet-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, icon, label, action, size = 28, round = false) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
-      .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     const zoom = settings().zoom || 1;
     const compact = (this.rowWidth ?? Infinity) / zoom < 490;
     const item = (c, i) => {
@@ -312,9 +309,6 @@ export default class Tabs extends View {
       return div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
         .child(globalThis.window.paint_path(rect, gradient).absolute().top(0).left(0).size_full());
     };
-    const windows = w?.platform === "windows";
-    const windowIcon = name => svg(`mods/tabs-tasks/win-${name}.svg`).size(windows && !compact ? 16 : 14);
-    const captionSize = compact ? 20 : windows ? 28 : 22;
     return h_flex().id("tabs-row").size_full().min_w(0).pl(lightsPadding).pr(compact ? 4 : 12).bg(t.chrome)
       .on_size_change(({ width }, cx) => {
         if (this.rowWidth === width) return;
@@ -346,15 +340,14 @@ export default class Tabs extends View {
           .when(right.length > 0, scroll => scroll.child(fade("right"))))
         .when(right.length > 0, strip => strip.child(more("right", right)))))
       .child(h_flex().self_end().h(TAB_HEIGHT).flex_none().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab",
-          () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+        .child(div().id("tab-new").size(28).flex_none().flex().items_center().justify_center()
+          .rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .accessibility_label("New tab").tooltip("New tab").on_mouse_down("left", stop)
+          .on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))
+          .child(svg("mods/workspace-chrome/plus.svg").size(15))))
       .when(shown.length === 0, el => el.child(div().flex_1()))
       .child(h_flex().self_end().h(TAB_HEIGHT).flex_none().items_center()
         .child(modButton("shells", "Shells", "mods/workspace-chrome/terminal.svg", state("tasks", activeShells, waiting, { ongoing: true })))
-        .child(modButton("automations", "Automations", "mods/automations/timer.svg", state("automations", activeRuns - asking, asking)))
-        .when(w?.buttons, el => el.child(h_flex().ml(compact ? 4 : 16).gap(compact ? 4 : 8).flex_none()
-          .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), captionSize, !windows))
-          .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), captionSize, !windows))
-          .child(button("close-window", windowIcon("close"), "Close window", () => run("window.close"), captionSize, !windows)))));
+        .child(modButton("automations", "Automations", "mods/automations/timer.svg", state("automations", activeRuns - asking, asking))));
   }
 }
