@@ -2,7 +2,7 @@ config_version = 20
 
 [bar.main]
 background_opacity = 0.8999999798834324
-end = [ "tray", "notifications", "bar", "bluetooth", "network", "volume", "battery" ]
+end = [ "tray", "notifications", "bar", "kanata_profile", "bluetooth", "network", "volume", "battery" ]
 layer = "overlay"
 margin_edge = 0.0
 margin_ends = 60
@@ -406,7 +406,7 @@ alarm_duration = 0
 
 [plugins]
 auto_update = "all"
-enabled = [ "noctalia/screen_recorder", "noctalia/translator", "noctalia/wallpaper_depth" ]
+enabled = [ "noctalia/screen_recorder", "noctalia/translator", "noctalia/wallpaper_depth", "pbaudry/kanata-profiles" ]
 
     [[plugins.source]]
     kind = "git"

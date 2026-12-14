@@ -23,9 +23,12 @@ _: {
       pkgs,
       ...
     }:
+    let
+      noctaliaDir = "${config.home.homeDirectory}/.dotfiles/config/noctalia";
+    in
     {
-      # The depth plugin uses system libraries on NixOS instead of a pip virtualenv.
       home.packages = [
+        # The depth plugin uses system libraries on NixOS instead of a pip virtualenv.
         (lib.hiPrio (
           pkgs.python3.withPackages (
             ps: with ps; [
@@ -41,7 +44,7 @@ _: {
         enable = true;
         systemd.enable = true;
         checkConfig = false;
-        settings = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.dotfiles/config/noctalia/config.toml";
+        settings = config.lib.file.mkOutOfStoreSymlink "${noctaliaDir}/config.toml";
       };
 
       systemd.user.services.noctalia.Service = {
@@ -63,6 +66,8 @@ _: {
       '';
 
       xdg.stateFile."noctalia/settings.toml".source =
-        config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.dotfiles/config/noctalia/settings.toml";
+        config.lib.file.mkOutOfStoreSymlink "${noctaliaDir}/settings.toml";
+      xdg.dataFile."noctalia/plugins/kanata-profiles".source =
+        config.lib.file.mkOutOfStoreSymlink "${noctaliaDir}/kanata-profiles";
     };
 }

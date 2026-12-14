@@ -182,7 +182,10 @@ capsule_radius = 8.0
 capsule_opacity = 0.9
 start = ["clock", "media"]
 center = ["workspaces"]
-end = ["screen_recorder", "tray", "notifications", "bluetooth", "network", "volume", "battery", "control-center", "session"]
+end = ["screen_recorder", "tray", "notifications", "kanata_profile", "bluetooth", "network", "volume", "battery", "control-center", "session"]
+
+[widget.kanata_profile]
+type = "pbaudry/kanata-profiles:indicator"
 
 [dock]
 enabled = false

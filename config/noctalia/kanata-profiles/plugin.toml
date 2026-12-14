@@ -1,0 +1,26 @@
+id = "pbaudry/kanata-profiles"
+name = "Kanata Profiles"
+description = "Show and switch the active Kanata keyboard profile."
+version = "1.1.0"
+plugin_api = 60
+icon = "keyboard"
+dependencies = ["socat"]
+
+[[service]]
+id = "watch"
+entry = "watch.luau"
+
+[[widget]]
+id = "indicator"
+entry = "indicator.luau"
+
+[[panel]]
+id = "picker"
+entry = "picker.luau"
+width = 248
+height = "content"
+max_height = 156
+placement = "attached"
+position = "auto"
+open_near_click = true
+keyboard_focus = "exclusive"

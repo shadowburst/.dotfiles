@@ -1,7 +1,10 @@
 { self, ... }:
+let
+  port = 5829;
+in
 {
   flake.nixosModules.core =
-    { lib, pkgs, ... }:
+    { ... }:
     {
       hardware.uinput.enable = true;
       users.users.${self.username}.extraGroups = [
@@ -70,6 +73,36 @@
               lctl  lmet lalt           spc           ralt rmet rctl
             )
           '';
+        };
+      };
+    };
+
+  flake.nixosModules.gui =
+    { config, lib, ... }:
+    {
+      services.kanata.keyboards.default.port = port;
+
+      # Kanata's TCP API has no authentication. Share it through a user-owned socket.
+      systemd.services.kanata-default.serviceConfig.PrivateNetwork = lib.mkForce true;
+      systemd.sockets.kanata-profile = {
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = "/run/kanata-profile.sock";
+          SocketUser = self.username;
+          SocketMode = "0600";
+          RemoveOnStop = true;
+        };
+      };
+      systemd.services.kanata-profile = {
+        after = [ "kanata-default.service" ];
+        requisite = [ "kanata-default.service" ];
+        partOf = [ "kanata-default.service" ];
+        unitConfig.JoinsNamespaceOf = "kanata-default.service";
+        serviceConfig = {
+          Type = "notify";
+          DynamicUser = true;
+          PrivateNetwork = true;
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=2s 127.0.0.1:${toString port}";
         };
       };
     };
