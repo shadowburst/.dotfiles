@@ -9,7 +9,6 @@ local switchCommand = [[
 ]]
 
 local pending
-local failed = false
 local opened = false
 
 local function render()
@@ -35,11 +34,9 @@ local function render()
     message = "Cannot reach Kanata. Reconnecting…"
   elseif not index[layer] then
     message = "Current layer: " .. layer
-  elseif failed then
-    message = "Kanata did not confirm the switch. Try again."
   end
   if message then
-    table.insert(rows, ui.label({ text = message, fontSize = 12, maxWidth = 220, maxLines = 2 }))
+    table.insert(rows, ui.label({ text = message, fontSize = 12, maxWidth = 182, maxLines = 2 }))
   end
 
   panel.render(ui.column({ gap = 6, align = "start" }, rows))
@@ -65,21 +62,21 @@ function choose(_, target)
   end
 
   pending = target
-  failed = false
-  render()
   local function finish(result)
     pending = nil
-    failed = noctalia.state.get("layer") ~= target and not confirmed(result, target)
     render()
+    if noctalia.state.get("layer") ~= target and not confirmed(result, target) then
+      noctalia.notifyError("Kanata", "Kanata did not confirm the switch to " .. target .. ". Try again.")
+    end
   end
   if not noctalia.runAsync({ "/bin/sh", "-c", switchCommand, "kanata-switch", target }, finish) then
     finish(nil)
   end
+  panel.close()
 end
 
 function onOpen()
   opened = true
-  failed = false
   render()
 end
 
@@ -87,7 +84,4 @@ function onClose()
   opened = false
 end
 
-noctalia.state.watch("layer", function()
-  failed = false
-  render()
-end)
+noctalia.state.watch("layer", render)

@@ -17,7 +17,7 @@ entry = "indicator.luau"
 [[panel]]
 id = "picker"
 entry = "picker.luau"
-width = 248
+width = 210
 height = "content"
 max_height = 156
 placement = "attached"
