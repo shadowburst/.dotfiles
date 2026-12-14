@@ -19,6 +19,7 @@ natural_scroll = true
 
 [input.focus]
 follows_mouse = "sloppy"
+follows_mouse_max_scroll = 0.0
 hover_raises = false
 
 [layout]
