@@ -231,26 +231,6 @@
         "type": "github"
       }
     },
-    "monique": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797097203,
-        "narHash": "sha256-duRudnLmrNSHSXcwZkrsKGlaKJB6qpA1LcsMaRdV174=",
-        "owner": "ToRvaLDz",
-        "repo": "monique",
-        "rev": "05caee06b130c0cd37358360035c9af0c6345b91",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ToRvaLDz",
-        "repo": "monique",
-        "type": "github"
-      }
-    },
     "nix-index-database": {
       "inputs": {
         "nixpkgs": [
@@ -379,7 +359,6 @@
         "home-manager": "home-manager",
         "import-tree": "import-tree",
         "lerd": "lerd",
-        "monique": "monique",
         "nix-index-database": "nix-index-database",
         "nixos-hardware": "nixos-hardware",
         "nixpkgs": "nixpkgs_3",

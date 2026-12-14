@@ -1,7 +1,7 @@
 config_version = 20
 
 [bar.main]
-background_opacity = 0.89999997988343239
+background_opacity = 0.8999999798834324
 end = [ "tray", "notifications", "bar", "bluetooth", "network", "volume", "battery" ]
 layer = "overlay"
 margin_edge = 0.0
@@ -19,7 +19,7 @@ thickness = 40
     fill = "surface_container"
     id = "g1"
     members = [ "cpu", "ram", "sysmon" ]
-    opacity = 0.89999997615814209
+    opacity = 0.8999999761581421
     padding = 6.0
     radius = 8.0
 
@@ -30,7 +30,7 @@ thickness = 40
     fill = "surface_container"
     id = "g2"
     members = [ "network_rx", "network_tx" ]
-    opacity = 0.89999997615814209
+    opacity = 0.8999999761581421
     padding = 6.0
     radius = 8.0
 
@@ -136,7 +136,7 @@ auto_locate = true
 
 [lockscreen]
 blurred_desktop = true
-tint_intensity = 0.59999998658895493
+tint_intensity = 0.5999999865889549
 transition = [ "fade" ]
 transition_duration = 500
 
@@ -406,7 +406,7 @@ alarm_duration = 0
 
 [plugins]
 auto_update = "all"
-enabled = [ "noctalia/screen_recorder", "noctalia/translator", "noctalia/wallpaper_depth", "noctalia/timer" ]
+enabled = [ "noctalia/screen_recorder", "noctalia/translator", "noctalia/wallpaper_depth" ]
 
     [[plugins.source]]
     kind = "git"
@@ -421,6 +421,9 @@ enabled = [ "noctalia/screen_recorder", "noctalia/translator", "noctalia/wallpap
 [shell]
 password_style = "random"
 settings_show_advanced = true
+umbriel_audio_provider_enabled = true
+umbriel_overview_close_on_launch_enabled = true
+umbriel_overview_type_to_launch_enabled = true
 
     [shell.greeter_sync]
     auto_sync = true

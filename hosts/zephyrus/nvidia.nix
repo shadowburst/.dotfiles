@@ -48,6 +48,8 @@ _: {
       };
 
       systemd.services.nvidia-powerd.serviceConfig.ExecStart = lib.mkForce "${nvidiaPowerd}";
+      systemd.user.services.umbriel.serviceConfig.Environment =
+        "WLR_DRM_DEVICES=/dev/dri/amd-igpu:/dev/dri/nvidia-dgpu";
 
       services.xserver.videoDrivers = [
         "amdgpu"

@@ -75,7 +75,6 @@ in
     cursors.enable = true;
     cursors.accent = "dark";
     ghostty.enable = true;
-    hyprland.enable = true;
     kitty.enable = true;
     mpv.enable = true;
   };

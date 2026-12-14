@@ -18,9 +18,6 @@
     flake-parts.url = "github:hercules-ci/flake-parts";
     import-tree.url = "github:vic/import-tree";
 
-    monique.url = "github:ToRvaLDz/monique";
-    monique.inputs.nixpkgs.follows = "nixpkgs";
-
     lerd.url = "github:lerd-env/lerd-nixos";
     lerd.inputs.nixpkgs.follows = "nixpkgs";
   };
