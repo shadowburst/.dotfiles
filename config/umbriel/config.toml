@@ -83,10 +83,8 @@ duration_ms = 400
 curve = "0.1,0,0,1"
 
 [[window_rule]]
-match.is_only_window = true
-# Keep app controls visible when the window fills the screen.
-default_fullscreen = false
-default_maximize_to_edges = true
+# Blur the live desktop so Noctalia widgets show through transparent windows.
+blur_optimized = false
 
 [[window_rule]]
 match.app_id = "^org[.]gnome[.]Calculator$"
@@ -122,7 +120,7 @@ blur_popups = true
 [keybinds]
 # Window and column controls.
 "Mod+c" = { action = "window-toggle-floating", repeat = false }
-"Mod+f" = { action = "window-toggle-fullscreen", repeat = false }
+"Mod+f" = { action = "window-toggle-maximize-to-edges", repeat = false }
 "Mod" = "overview-toggle"
 "Mod+q" = { action = "window-close", repeat = false }
 "Mod+Shift+p" = { action = "window-toggle-pinned", repeat = false }

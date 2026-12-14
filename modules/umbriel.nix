@@ -28,6 +28,21 @@ _: {
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/zephyrus-outputs.toml";
       };
 
+      systemd.user.services.umbriel-auto-maximize = {
+        Unit = {
+          Description = "Maximize lone Umbriel windows";
+          After = [ "umbriel.service" ];
+          PartOf = [ "umbriel-session.target" ];
+        };
+        Service = {
+          ExecStart = ''${lib.getExe pkgs.bash} "${dotfiles}/auto-maximize.sh"'';
+          Environment = "PATH=${lib.makeBinPath [ pkgs.umbriel pkgs.jq ]}";
+          Restart = "on-failure";
+          RestartSec = 1;
+        };
+        Install.WantedBy = [ "umbriel-session.target" ];
+      };
+
       home.packages = [
         (pkgs.writeShellApplication {
           name = "umbriel-workspace-app";
