@@ -13,3 +13,4 @@ scale = 1.0
 mode = "1920x1080@60"
 position = [0, -1080]
 scale = 1.0
+workspaces = "global"

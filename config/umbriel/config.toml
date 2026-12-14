@@ -37,9 +37,19 @@ default_extent_fraction = 0.5
 [workspaces]
 cross_output_switch = "pull"
 
+# Outputs hold only named workspaces, so "1" exists once and the
+# `workspace-switch N --create` binds pull it to the monitor in use.
+# Umbriel has no wildcard output, so list each monitor.
 [output.DP-1]
 mode = "highest_resolution"
 focus_at_startup = true
+workspaces = "global"
+
+[output.eDP-1]
+workspaces = "global"
+
+[output."Beihai Century Joint Innovation Technology Co.,Ltd PGM340 Unknown"]
+workspaces = "global"
 
 [appearance]
 border_width = 2
