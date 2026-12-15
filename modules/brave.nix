@@ -1,31 +1,13 @@
-_:
-let
-  commandLineArgs = [
-    "--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,TouchpadOverscrollHistoryNavigation,WaylandWindowDecorations"
-    "--password-store=gnome-libsecret"
-  ];
-in
-{
-  flake.homeModules.gui =
-    { ... }:
-    {
-      programs.brave-origin = {
-        enable = true;
-        inherit commandLineArgs;
-      };
-
-      home.sessionVariables.BROWSER = "brave-origin";
+_: {
+  flake.homeModules.gui = {
+    programs.brave-origin = {
+      enable = true;
+      commandLineArgs = [
+        "--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,TouchpadOverscrollHistoryNavigation,WaylandWindowDecorations"
+        "--password-store=gnome-libsecret"
+      ];
     };
 
-  flake.homeModules.lenovo-p14s =
-    { lib, ... }:
-    {
-      programs.brave-origin.enable = lib.mkForce false;
-      programs.brave = {
-        enable = true;
-        inherit commandLineArgs;
-      };
-
-      home.sessionVariables.BROWSER = lib.mkForce "brave";
-    };
+    home.sessionVariables.BROWSER = "brave-origin";
+  };
 }
