@@ -1,19 +1,17 @@
 { pkgs }:
 pkgs.stdenvNoCC.mkDerivation rec {
   pname = "browse";
-  version = "0.0.16";
+  version = "0.4.0";
 
   src = pkgs.fetchurl {
     url = "https://registry.npmjs.org/@opencode/browse-linux-x64-baseline/-/browse-linux-x64-baseline-${version}.tgz";
-    hash = "sha512-3WK2017vgZmbXifboQxM+HVK+qrq9ci5R2cJm/rfPCZ/eCwuZAfVjkqrBq4ufZby8qvmItKH8itFlmZtXCp02g==";
+    hash = "sha512-dxSZSioIZEIrWPgGBeUz8V0KSukn97gyaroNIpq5xkd0RE/eZe2K1+BxjgRsyhlmebS9HpuIjhATo6VNgb3I8Q==";
   };
 
   nativeBuildInputs = with pkgs; [
     autoPatchelfHook
     makeWrapper
   ];
-  # Stripping removes the embedded Bun application.
-  dontStrip = true;
   dontConfigure = true;
   dontBuild = true;
 
