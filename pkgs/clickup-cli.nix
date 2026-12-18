@@ -3,11 +3,11 @@
 # so a source build is not reproducible. The release binary is static.
 pkgs.stdenvNoCC.mkDerivation rec {
   pname = "clickup-cli";
-  version = "0.39.0";
+  version = "0.40.0";
 
   src = pkgs.fetchurl {
     url = "https://github.com/isaacrowntree/clickup-cli/releases/download/v${version}/clickup_linux_amd64.tar.gz";
-    hash = "sha256-RDSa+tCg6S0VsqIba/AeenGhUDKERpJGOi/+SsxVf6M=";
+    hash = "sha256-ol22olbOI+PZqCb+XvXMWA/K5sqPcrGIt5E6UReqiAc=";
   };
 
   sourceRoot = ".";

@@ -1,18 +1,18 @@
 { pkgs }:
-pkgs.buildNpmPackage {
+pkgs.buildNpmPackage rec {
   pname = "ponytail";
-  version = "5.3.3";
+  version = "5.4.0";
 
   forceEmptyCache = true;
 
   src = pkgs.fetchFromGitHub {
     owner = "DietrichGebert";
     repo = "ponytail";
-    rev = "v5.3.3";
-    hash = "sha256-CY0EifTY0UVc6/FPGVJjEfYEf/8QLsINQmoYYKZYh98=";
+    rev = "v${version}";
+    hash = "sha256-kNRJM+H0I8UQxFu32lFKUZIgwU7jwZzi5vlVH7XzuAg=";
   };
 
-  npmDepsHash = "sha256-K39qZ0Ymq3Md3kHyfj2Gv6crFR9hRKhNgMDMbpvvVo8=";
+  npmDepsHash = "sha256-TcUpmjLjAzl/RsVkWOg9XmYrslBkA2gfcDebBkK8rOM=";
 
   postPatch = ''
     ${pkgs.nodejs}/bin/npm pkg delete devDependencies

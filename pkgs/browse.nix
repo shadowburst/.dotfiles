@@ -1,11 +1,11 @@
 { pkgs }:
 pkgs.stdenvNoCC.mkDerivation rec {
   pname = "browse";
-  version = "0.4.0";
+  version = "0.5.1";
 
   src = pkgs.fetchurl {
     url = "https://registry.npmjs.org/@opencode/browse-linux-x64-baseline/-/browse-linux-x64-baseline-${version}.tgz";
-    hash = "sha512-dxSZSioIZEIrWPgGBeUz8V0KSukn97gyaroNIpq5xkd0RE/eZe2K1+BxjgRsyhlmebS9HpuIjhATo6VNgb3I8Q==";
+    hash = "sha512-6nZG+e73nOqhwJwuEjcbij7L1fiQAKfEiWIDX9oeLlfY9EkSHyoqg5ARQKjP4YFze4h8v5yx8jK42jbao5ykIA==";
   };
 
   nativeBuildInputs = with pkgs; [
