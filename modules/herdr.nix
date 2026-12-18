@@ -162,6 +162,7 @@ in
             "alt-v" = "pane.split:right";
             "alt-s" = "pane.split:down";
             "alt-g" = "mod.open:git";
+            "alt-e" = "mod.open:review";
             "alt-w" = "mod.open:shells";
             "alt-r" = "mod.open:history";
             "alt-a" = "mod.open:automations";

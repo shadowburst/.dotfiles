@@ -1,30 +1,25 @@
-// Review comments on the Diff and Changes tabs: a note on lines of a file's new side,
-// kept in data/git-comments.json, so they stay when the popup or the window closes.
-// A comment belongs to a worktree (scope: machine, repository, row key), not to a tab
-// or a base. It keeps the text of its lines: anchor() finds them again when the code
-// moves, else the comment is outdated. S in the popup pastes them as one prompt
-// (reviewPrompt) and deletes them.
+// Keep the original file and worktree key for notes made in Git before the split.
 import { appHome, readTextFile, writeTextFile } from "herdr";
 
 const file = () => `${appHome()}/data/git-comments.json`;
 
-export const scopeOf = (machine, root, key) => JSON.stringify([machine ?? null, root, key]);
+export function scopeOf({ on, root, cwd, head }, mode, base, target) {
+  const key = head === "HEAD" ? cwd : JSON.stringify([head, cwd]);
+  return JSON.stringify([on ?? null, root, mode === "branch" ? [base, target] : mode === "all" ? key : [mode, key]]);
+}
 
 export class Comments {
   constructor() {
     this.list = [];
     this.raw = null;
-    this.ready = this.load();
   }
 
   async load() {
-    this.raw = await readTextFile(file()).catch(() => null);
-    try {
-      const all = JSON.parse(this.raw ?? "null")?.comments;
-      this.list = Array.isArray(all) ? all : [];
-    } catch {
-      this.list = [];
-    }
+    const raw = await readTextFile(file());
+    const all = raw === null ? [] : JSON.parse(raw).comments;
+    if (!Array.isArray(all)) throw new Error("Cannot read git-comments.json.");
+    this.raw = raw;
+    this.list = all;
   }
 
   of(scope, path) {
@@ -35,17 +30,18 @@ export class Comments {
   // Changes the list after the first read, then writes the file. Another copy may have
   // written since the last read: read it again and apply the change to its list.
   async update(change) {
-    await this.ready;
-    this.list = change(this.list);
     for (let i = 0; i < 3; i++) {
-      const text = JSON.stringify({ version: 1, comments: this.list }, null, 1);
+      const next = change(this.list);
+      const text = JSON.stringify({ version: 1, comments: next }, null, 1);
+      if (encodeURIComponent(text).replace(/%../g, ".").length > 1048576) throw new Error("Review storage is full. Delete resolved notes first.");
       try {
         await writeTextFile(file(), text, this.raw);
+        this.list = next;
         this.raw = text;
         return;
-      } catch {
+      } catch (e) {
+        if (i === 2) throw e;
         await this.load();
-        this.list = change(this.list);
       }
     }
   }
@@ -66,19 +62,21 @@ export class Comments {
   }
 }
 
-// Where the comment's lines are now in `lines` (the file's new side): the first line's
-// number, nearest to where they were, or null when they are gone (outdated).
+// Prefer the original location. Do not silently relocate to one of several matches.
 export function anchor(c, lines) {
-  const at = (s) => s >= 1 && s - 1 + c.lines.length <= lines.length && c.lines.every((l, k) => lines[s - 1 + k] === l);
-  for (let d = 0; d <= lines.length; d++) {
-    if (at(c.start - d)) return c.start - d;
-    if (d && at(c.start + d)) return c.start + d;
+  const at = (s) => c.lines.every((l, k) => lines[s - 1 + k] === l);
+  if (at(c.start)) return c.start;
+  let match = null;
+  for (let i = 1; i <= lines.length; i++) {
+    if (!at(i)) continue;
+    if (match) return null;
+    match = i;
   }
-  return null;
+  return match;
 }
 
 // A fence longer than any run of backticks in the text.
-const fence = (text) => "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+export const fence = (text) => "`".repeat((text.match(/`+/g) ?? []).reduce((n, m) => Math.max(n, m.length + 1), 3));
 const range = (c) => (c.start === c.end ? `line ${c.start}` : `lines ${c.start}-${c.end}`);
 
 // GitHub's ```suggestion block in a body, as words an agent reads without GitHub.
@@ -94,7 +92,8 @@ export function reviewPrompt(where, comments) {
   const parts = comments.map((c, i) => {
     const code = c.lines.join("\n");
     const f = fence(code);
-    return `${i + 1}. ${c.file}:${c.start}${c.end !== c.start ? `-${c.end}` : ""}\n${f}\n${code}\n${f}\n${body(c)}`;
+    const side = c.side === "left" ? "old" : "new";
+    return `${i + 1}. ${c.oldFile || c.file}:${c.start}${c.end !== c.start ? `-${c.end}` : ""} (${side} side)\n${f}\n${code}\n${f}\n${body(c)}`;
   });
-  return `Please address these review comments on ${where}. Line numbers are on the new side of the diff; each comment shows its lines as they were when it was written.\n\n${parts.join("\n\n")}\n`;
+  return `Please address these review comments on ${where}. Locations and quoted lines refer to the reviewed snapshot. Check the current code before editing.\n\n${parts.join("\n\n")}`;
 }

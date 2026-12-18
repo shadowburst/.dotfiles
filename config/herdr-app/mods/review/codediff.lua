@@ -1,4 +1,4 @@
--- CodeDiff's diff of two blobs, as JSON on stdout: { left, right, changes }.
+-- Compare the two blobs from a review snapshot: { left, right, changes }.
 -- `changes` is codediff.nvim's own result (VS Code's algorithm): line ranges and
 -- character ranges, 1-based, end exclusive, columns in UTF-16 units.
 -- Run: nvim -u NONE -i NONE -l codediff.lua <left blob> <right blob>, in the

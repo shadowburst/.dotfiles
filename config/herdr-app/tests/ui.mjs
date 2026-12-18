@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const MODS = ["git", "automations", "history", "shells", "usage", "inbox"];
+const MODS = ["git", "review", "automations", "history", "shells", "usage", "inbox"];
 const read = (mod) => readFile(new URL(`../mods/${mod}/ui.js`, import.meta.url), "utf8");
 const source = await read(MODS[0]);
 for (const mod of MODS.slice(1)) {

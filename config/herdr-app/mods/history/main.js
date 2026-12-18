@@ -285,7 +285,7 @@ export default class History extends View {
       .child(div().min_w(0).truncate().text_size(12).text_color(t.foreground).child(current.title))
       .child(svg(ICON("chevron-down")).size(13).flex_none().text_color(t.muted));
     const list = v_flex().id("history-scopes").w(380).max_h(360).mt(6).p(4).rounded(8).overflow_y_scrollbar()
-      .track_scroll(this.scopeScroll).bg(t.popover).border(1).border_color(t.border).shadow_lg()
+      .track_scroll(this.scopeScroll).bg(t.popover).border(1).border_color(t.accent).shadow_lg()
       .role("list_box").accessibility_label("Scopes")
       .on_mouse_down_out((_e, cx) => { if (!this.scopeOver) this.showScopes(false, cx); })
       .children(options.map((o, i) => h_flex().id(`scope-${i}`).flex_none().h(30).pl(o.nested ? 28 : 8).pr(8).gap(8).items_center()
@@ -395,7 +395,7 @@ export default class History extends View {
       .child(this.help
         ? v_flex().flex_1().min_h(0).px(20).py(16).child(keyList(t, "history-keys", HELP, this.scopesOpen ? "scope" : "list"))
         : v_flex().flex_1().min_h(0).px(20).pt(16).gap(10)
-          .child(search(t, Input.new(this.input).flex_1().h(30).text_color(t.foreground), { on: this.searching, trailing: this.scopeView(t) }))
+          .child(search(t, Input.new(this.input).flex_1().h(30).text_color(t.foreground), { on: this.searching && !this.scopesOpen, trailing: this.scopeView(t) }))
           .child(rows.length
             ? v_flex().id("history-list").flex_1().min_h(0).pb(12).overflow_y_scrollbar().track_scroll(this.scroll)
               .role("list_box").accessibility_label("Agent sessions").children(items)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The clipboard as Hex does it: a text goes into the clipboard history (Noctalia), and
+# As in Hex, the review goes into the clipboard history (Noctalia), and
 # the clipboard from before comes back as the current item.
 #   clip.sh save <dir>      keeps the current clipboard (its first type) in <dir>
 #   clip.sh restore <dir>   once Noctalia shows <dir>/text, puts the kept clipboard back

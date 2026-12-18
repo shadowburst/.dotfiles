@@ -7,11 +7,11 @@
 
 import { View, div, svg } from "gpui-kit";
 import { ScrollHandle, Switch, TextView, h_flex, v_flex } from "gpui-base";
-import { closeOverlay, nextCommand, notify, openOverlay, playSound, props, run, setShared, settings, shared, terminals, theme } from "herdr";
+import { closeOverlay, nextCommand, notify, openOverlay, playSound, props, setShared, settings, shared, terminals, theme } from "herdr";
 import { describe, matches, parse, upcoming, when } from "./cron.js";
 import { HARNESSES, agentSignature, agentStatus, agentTerminal, agentTerminals, busyAgent, changeAutomations, confirmSession, deleteAutomation, liveRuns, loadAutomations, loadOutput, loadRuns, markSeen, removeTerminal, runKey, sessionTerminal, start, stop, terminalKey, tilde } from "./data.js";
 import { Form, harnessIcon } from "./form.js";
-import { ICON, STATES, button, card, empty, footer, header, keyList, loading } from "./ui.js";
+import { ICON, STATES, button, card, empty, footer, header, keyList, loading, terminalCard } from "./ui.js";
 
 const OWN = "mods/automations/timer.svg";
 const FAILED = ["failed", "timeout", "interrupted"];
@@ -334,11 +334,8 @@ export default class Automations extends View {
         if (this.id !== a.id || this.result()?.id !== r.id || this.page !== "desk") return;
         this.sessionOverlay = openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.8, layout: {
           type: "column", background: "popover", children: [
-            { type: "block", size: { px: 60 }, content: { mod: "automations", props: { part: "session", terminal, title: a.name, harness: HARNESSES[r.harness] } } },
-            // As Shells: the terminal in a card.
-            { type: "row", padding: [16, 20], children: [
-              { type: "block", radius: 10, border: { width: 1, color: "border" }, background: "background", padding: [6, 10], content: { terminal } },
-            ] },
+            { type: "block", size: { px: 60 }, content: { mod: "automations", props: { part: "session", title: a.name, harness: HARNESSES[r.harness] } } },
+            { type: "row", padding: [16, 20], children: [terminalCard(terminal)] },
           ],
         } });
       } catch (error) {
@@ -583,7 +580,7 @@ export default class Automations extends View {
   history(t, current, wide) {
     const runs = this.results(this.id);
     const latest = runs.find((r) => r.state !== "skipped")?.id;
-    return v_flex().flex_none()
+    return card(t, this.column === "history").flex_none().p(6)
       .when(wide, (el) => el.w(232).h_full())
       .child(this.columnTitle(t, "Run history", "history"))
       .when(!runs.length, (el) => el.child(div().px(9).text_size(12).text_color(t.dim).child("No runs yet.")))
@@ -641,7 +638,7 @@ export default class Automations extends View {
     if (!a) return empty(t, this.error ? "Could not read the automations." : "No automations yet.", OWN, { error: Boolean(this.error) });
     const current = this.result(), wide = this.width >= 880;
     return h_flex().flex_1().min_h(0).items_stretch().px(20).py(16).gap(16)
-      .child(v_flex().flex_none().w(wide ? 244 : 170)
+      .child(card(t, this.column === "list").flex_none().p(6).w(wide ? 244 : 170)
         .child(this.columnTitle(t, "Automations", "list"))
         .child(v_flex().id("auto-list").flex_1().min_h(0).gap(3).overflow_y_scrollbar().track_scroll(this.listScroll)
           .role("list_box").accessibility_label("Automations").children(this.list.map((item) => this.automationRow(item, t)))))
@@ -680,12 +677,8 @@ export default class Automations extends View {
       help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx) } });
   }
 
-  sessionHeader(t, cx) {
-    const { terminal, title, harness, overlay } = this.session;
-    if (!this.focusedSession) {
-      this.focusedSession = true;
-      cx.timer.after(50, () => run("pane.focus", { terminal }));
-    }
+  sessionHeader(t) {
+    const { title, harness, overlay } = this.session;
     const back = () => closeOverlay(overlay);
     return header(t, { id: "auto-session", icon: ICON("terminal"), title, subtitle: harness ? `Agent session · ${harness}` : "Agent session",
       close: back, closeTip: "Back to the result (Esc)" })
@@ -701,7 +694,7 @@ export default class Automations extends View {
   render(cx) {
     if (this.polls) return div();
     const t = theme();
-    if (this.session) return this.sessionHeader(t, cx);
+    if (this.session) return this.sessionHeader(t);
     const form = this.page === "form";
     return v_flex().id("automations").key_context("Automations").track_focus(this.handle).size_full().min_h(0)
       .bg(t.popover).text_color(t.foreground).text_size(13)

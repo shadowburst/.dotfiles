@@ -26,7 +26,6 @@ let watchCode = 0;
 let opencodeLists = []; // OpenCode's /api/model answers in turn; the last one stays
 let draftWrites = 0;
 let commentFile = null; // data/git-comments.json
-const commentWrites = [];
 const context = vm.createContext({ console, localStorage: { getItem() { return null; }, setItem(key) { if (key === "draft") draftWrites++; }, removeItem() {} } });
 const module = (values) => new vm.SyntheticModule(Object.keys(values), function () {
   for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -54,7 +53,8 @@ const kit = module({ View: class {}, div: element, image: artwork, svg: artwork,
 const state = (opts = {}) => {
   const handlers = {};
   return { on(event, fn) { (handlers[event] ??= []).push(fn); }, emit(event, cx, data = {}) { for (const fn of handlers[event] ?? []) fn(data, cx); },
-    focus() {}, value() { return opts.value ?? ""; }, set_value(v) { opts.value = v; }, replace(v) { opts.value = (opts.value ?? "") + v; } };
+    focus() {}, value() { return opts.value ?? ""; }, set_value(v) { opts.value = v; }, replace(v) { opts.value = (opts.value ?? "") + v; },
+    selected_range() { return this.selection ?? { start: this.value().length, end: this.value().length }; }, set_selected_range(range) { this.selection = range; } };
 };
 const base = module({ ...Object.fromEntries([
   "h_flex", "v_flex", "Button", "Input", "InputState", "Scrollbar", "Textarea", "TextareaState", "VirtualListScrollHandle", "v_virtual_list", "Combobox", "Popup",
@@ -62,16 +62,18 @@ const base = module({ ...Object.fromEntries([
   Button: { new(id) { const record = { button: true }; buttons.set(id, record); return element(record); } },
   Scrollbar: { vertical: element },
   v_virtual_list(id, count, sizes, key, render) { virtualLists++; const record = { count, sizes, key, render }; lists.set(id, record); return element(record); },
-  InputState: { new: state }, TextareaState: { new: state }, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) },
+  InputState: { new: state }, TextareaState: { new: state }, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, viewport_size() { return { height: 400 }; } }) },
   ScrollHandle: { new: () => ({ scroll_to_item() {} }) }, TextView: { markdown: element } });
 const herdr = module({
   agents() { return testAgents; }, appHome() { return "/config/herdr-app"; }, home() { return "/home/test"; }, panes() { return testPanes; },
   terminals() { return testTerminals; }, notify(notice) { taskNotices.push(notice); },
-  async readTextFile(path) { if (path.endsWith("/git-comments.json")) return commentFile; for (const name of ["create.py", "codediff.lua"]) if (path.endsWith(`/${name}`)) return readFile(new URL(`../mods/git/${name}`, import.meta.url), "utf8"); }, spaces() { return testSpaces; },
+  async readTextFile(path) {
+    if (path.endsWith("/git-comments.json")) return commentFile;
+    if (path.endsWith("/create.py") || path.endsWith("/codediff.lua")) return readFile(new URL(`..${path.slice(path.indexOf("/mods/"))}`, import.meta.url), "utf8");
+  }, spaces() { return testSpaces; },
   async writeTextFile(path, text, expected) {
     if ((commentFile ?? null) !== expected) throw new Error("stale");
     commentFile = text;
-    commentWrites.push(path);
     return null;
   },
   closeOverlay(id) { closedOverlays.push(id); }, checking() { return false; }, focused() { return testFocus; }, props() { return testProps; }, settings() { return {}; }, theme() { return testTheme; },
@@ -171,13 +173,21 @@ const uiKit = async (mod) => {
   await ui.link((name) => ({ "gpui-kit": kit, "gpui-base": base })[name]);
   return ui;
 };
-const comments = new vm.SourceTextModule(await readFile(new URL("../mods/git/comments.js", import.meta.url), "utf8"), { context });
+const comments = new vm.SourceTextModule(await readFile(new URL("../mods/review/comments.js", import.meta.url), "utf8"), { context });
 await comments.link(() => herdr);
 const clipWrites = [];
 const fsMock = module({ async mkdir() {}, async writeFile(path, text) { clipWrites.push([path, text]); } });
 const main = new vm.SourceTextModule(await readFile(new URL("../mods/git/main.js", import.meta.url), "utf8"), { context });
-await main.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "fs/promises": fsMock, "./comments.js": comments, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project, "./ui.js": await uiKit("git") })[name]);
+await main.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": data, "./job.js": job, "./graph.js": graph, "./create.js": creation, "./remove.js": removal, "./project.js": project, "./ui.js": await uiKit("git") })[name]);
 await main.evaluate();
+
+const reviewData = new vm.SourceTextModule(await readFile(new URL("../mods/review/data.js", import.meta.url), "utf8"), { context });
+await reviewData.link(() => herdr);
+const reviewView = new vm.SourceTextModule(await readFile(new URL("../mods/review/view.js", import.meta.url), "utf8"), { context });
+await reviewView.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": reviewData, "./ui.js": await uiKit("review") })[name]);
+const review = new vm.SourceTextModule(await readFile(new URL("../mods/review/main.js", import.meta.url), "utf8"), { context });
+await review.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "fs/promises": fsMock, "./comments.js": comments, "./data.js": reviewData, "./view.js": reviewView })[name]);
+await review.evaluate();
 
 async function launch(prompt = "", remote = "", machine = null) {
   calls = [];
@@ -971,7 +981,7 @@ try {
 
   const popup = new main.namespace.default();
   popup.init({}, { ...graphCx, spawn() {} });
-  Object.assign(popup, { repo: { root: fixtureRoot, top: fixtureRoot }, rows: refs.rows, names, def: "main", view: "list", preview: 0, loadPreview() {} });
+  Object.assign(popup, { repo: { root: fixtureRoot, top: fixtureRoot }, rows: refs.rows, names, def: "main", view: "list", loadPreview() {} });
   popup.cursor = refs.rows.indexOf(remote);
   let opened, launched;
   popup.openNew = (_cx, fromRemote) => { opened = fromRemote; };
@@ -1032,14 +1042,13 @@ try {
   const everyKey = [...Object.values(listMethods), "m", "a", "x", "X"];
   const wasLoading = popup.graph.loading;
   popup.graph.loading = true; // c commits while history loads, too
-  for (const focusPane of [() => popup.handle.focus(), () => popup.graph.handle.focus(), () => popup.graph.detailsHandle.focus(), () => { popup.preview = 1; popup.previewHandle.focus(); }]) {
+  for (const focusPane of [() => popup.handle.focus(), () => popup.graph.handle.focus(), () => popup.graph.detailsHandle.focus()]) {
     focusPane();
     paneKeys.length = 0;
     everyKey.forEach(press);
     assert.deepEqual(paneKeys, everyKey, "List commands work from every pane");
   }
   const listCursor = popup.cursor, opensBefore = openedOnClick;
-  popup.preview = 0;
   popup.graph.detailsHandle.focus();
   ["enter", "j", "G"].forEach(press);
   assert.equal(openedOnClick, opensBefore, "Enter in a pane does not open the selected checkout");
@@ -1110,8 +1119,8 @@ try {
   gitCalls.length = 0;
   g.configure(fixtureRoot, refs.rows, mainRef, graphCx, true, "server"); await settle();
   g.inspect(m, graphCx); await settle();
-  await data.namespace.loadPreview(fixtureRoot, "main", refs.rows.find((r) => r.branch === "feature" && !r.remote), 1, "server");
-  await data.namespace.loadPreview(fixtureRoot, "main", mainRef, 2, "server");
+  await reviewData.namespace.filesFor({ cwd: fixtureRoot, on: "server" }, "branch", "refs/heads/main", "refs/heads/feature");
+  await reviewData.namespace.filesFor({ cwd: fixtureRoot, on: "server" }, "all");
   await data.namespace.lastFetch(fixtureRoot, "server");
   assert(gitCalls.length && gitCalls.every((c) => c.on === "server"), "History, commit details, both previews and fetch time stay on the target machine");
   assert.equal(g.details.message, "merge topic");
@@ -1143,22 +1152,19 @@ try {
   const row = (branch, extra = {}) => ({ branch, remote: "", path: "", sha: fg("rev-parse", branch), ...extra });
   const d = data.namespace;
 
-  assert.deepEqual({ ...await d.diffBase(fixtureRoot, "main", row("child")) }, { ref: "refs/heads/base", name: "base" }, "Diff compares a branch with its recorded base");
-  assert.deepEqual({ ...await d.diffBase(fixtureRoot, "main", row("ghost")) }, { ref: "refs/remotes/origin/far", name: "far" }, "A base only on a remote uses the remote ref");
-  assert.deepEqual({ ...await d.diffBase(fixtureRoot, "main", row("base")) }, { ref: "main", name: "main" }, "Without a recorded base, Diff uses the default branch");
+  const rd = reviewData.namespace;
+  const repo = await rd.repository(fixtureRoot, null);
+  assert.equal(await rd.defaultBase(repo, "refs/heads/child"), "refs/heads/base");
+  assert.equal(await rd.defaultBase(repo, "refs/heads/ghost"), "refs/remotes/origin/far");
+  assert.equal(await rd.defaultBase(repo, "refs/heads/base"), "refs/heads/main");
   const plain = (v) => JSON.parse(JSON.stringify(v));
-  const childDiff = await d.loadPreview(fixtureRoot, "main", row("child"), 1);
-  assert.equal(childDiff.base, "base");
-  assert.deepEqual(plain(childDiff.files.map((f) => [f.status, f.path, f.add, f.del])), [["A", "child-work.txt", 1, 0]], "The diff holds only the branch's own commits");
-  assert.equal(childDiff.files[0].left, "", "An added file has no left blob");
-  assert.equal((await d.loadPreview(fixtureRoot, "main", row("main"), 1)).files.length, 0, "The default branch has no diff with itself");
-  assert.equal(childDiff.defaultBase, "base", "Diff reports its own base as a choice");
-  const picked = await d.loadPreview(fixtureRoot, "main", row("child"), 1, null, "main");
-  assert.deepEqual(plain([picked.base, picked.defaultBase, picked.files.map((f) => f.path).sort()]), ["main", "base", ["base-work.txt", "child-work.txt"]], "A picked base replaces the recorded one");
-  const remotePick = await d.loadPreview(fixtureRoot, "main", row("child"), 1, null, "refs/remotes/origin/far");
-  assert.deepEqual(plain([remotePick.base, remotePick.files.map((f) => f.path)]), ["origin/far", ["child-work.txt"]], "A remote ref can be the base");
-  const self = await d.loadPreview(fixtureRoot, "main", row("child"), 1, null, "child");
-  assert.deepEqual(plain([self.base, self.files]), ["child", []], "A branch picked as its own base has no diff");
+  const compare = (base) => rd.filesFor(repo, "branch", base, "refs/heads/child");
+  const childDiff = await compare("refs/heads/base");
+  assert.deepEqual(plain(childDiff.map((f) => [f.status, f.path, f.add, f.del])), [["A", "child-work.txt", 1, 0]]);
+  assert.equal(childDiff[0].left, "");
+  assert.deepEqual(plain((await compare("refs/heads/main")).map((f) => f.path).sort()), ["base-work.txt", "child-work.txt"], "Only changes since the fork");
+  assert.deepEqual(plain(await compare("refs/remotes/origin/far")), plain(childDiff));
+  assert.deepEqual(plain(await compare("refs/heads/child")), []);
 
   // A branch without a worktree fast-forwards from its upstream; one without upstream is refused.
   fg("branch", "lag", old);
@@ -1199,7 +1205,6 @@ try {
   assert(!noneWt.ok && /no upstream/.test(noneWt.err), noneWt.err);
   assert(gitCalls.slice(callsBefore).every((c) => c.args[0] !== "pull"));
 
-  // Keys: H and L change the preview, p pulls, Tab keeps moving the focus.
   const tasks = [];
   const cx = {
     notify() {}, bind_keys() {},
@@ -1210,10 +1215,13 @@ try {
   const popup = new main.namespace.default();
   popup.init({}, { ...cx, spawn() {} });
   let reloads = 0;
-  Object.assign(popup, { repo: { root: fixtureRoot, top: fixtureRoot }, rows: [row("child"), row("main", { remote: "origin" })], def: "main", view: "list", preview: 0, loadPreview() {}, reload: async () => { reloads++; } });
-  popup.listKey("L", cx); assert.equal(popup.preview, 1);
-  popup.listKey("L", cx); popup.listKey("L", cx); assert.equal(popup.preview, 0, "L wraps from Changes to Graph");
-  popup.listKey("H", cx); assert.equal(popup.preview, 2, "H wraps from Graph to Changes");
+  Object.assign(popup, { repo: { root: fixtureRoot, top: fixtureRoot }, rows: [row("child"), row("main", { remote: "origin" })], def: "main", view: "list", loadPreview() {}, reload: async () => { reloads++; } });
+  testProps = { overlay: "git-popup" };
+  popup.listKey("R", cx);
+  assert.equal(overlays.at(-1).mod, "review");
+  assert.equal(overlays.at(-1).props.target, "refs/heads/child");
+  assert.equal(overlays.at(-1).props.folder, fixtureRoot, "Branches need no checkout to review");
+  testProps = undefined;
   const before = gitCalls.length;
   popup.listKey("p", cx);
   assert.equal(popup.busy, "Pulling child…");
@@ -1224,9 +1232,9 @@ try {
   popup.cursor = 1;
   popup.listKey("p", cx);
   assert(!popup.busy && /only on origin/.test(popup.message), "A remote-only row is not pulled");
-  // Diff and Changes: closed files with CodeDiff's side-by-side rows.
+  // The Review mod uses real Git blobs and CodeDiff.
   {
-    const rows = d.diffRows(["a", "b", "c", "d", "e", "f", "g", "h", "x y", "j"], ["a", "b", "c", "d", "e", "f", "g", "h", "x z", "new", "j"], [{
+    const rows = rd.diffRows(["a", "b", "c", "d", "e", "f", "g", "h", "x y", "j"], ["a", "b", "c", "d", "e", "f", "g", "h", "x z", "new", "j"], [{
       original: { start_line: 9, end_line: 10 }, modified: { start_line: 9, end_line: 11 },
       inner_changes: [{ original: { start_line: 9, start_col: 3, end_line: 9, end_col: 4 }, modified: { start_line: 9, start_col: 3, end_line: 10, end_col: 4 } }],
     }], 3);
@@ -1237,162 +1245,126 @@ try {
     assert.equal(rows[5].left, null, "An added line has a filler on the left");
     assert.deepEqual(plain(rows[5].right.parts), [["new", true]]);
     assert.deepEqual(plain([rows[6].left.n, rows[6].right.n, rows.length]), [10, 11, 7], "Context after the last change, without a gap");
-    assert.deepEqual(plain(d.lineParts("\tab\r", [[1, 2]])), [["    ", false], ["a", true], ["b", false]], "Tabs widen after the marks; CR goes");
-    assert.deepEqual(plain(d.diffRows(["a"], ["a"], [])), [], "A file without changes has no rows");
+    assert.deepEqual(plain(rd.lineParts("\tab\r", [[1, 2]])), [["    ", false], ["a", true], ["b", false]], "Tabs widen after the marks; CR goes");
+    assert.deepEqual(plain(rd.diffRows(["a"], ["a"], [])), [], "A file without changes has no rows");
 
     fg("checkout", "child");
     await writeFile(`${fixtureRoot}/child-work.txt`, "child work\nmore\n");
     await writeFile(`${fixtureRoot}/fresh.txt`, "fresh\n");
     fg("mv", "base-work.txt", "moved.txt");
-    const changes = await d.loadPreview(fixtureRoot, "main", row("child", { path: fixtureRoot }), 2);
+    const changes = { files: await rd.filesFor(repo, "all") };
     assert.deepEqual(plain(changes.files.filter((f) => !f.path.startsWith(".wt-")).map((f) => [f.status, f.old, f.path]).sort()), [["A", "fresh.txt", "fresh.txt"], ["M", "child-work.txt", "child-work.txt"], ["R", "base-work.txt", "moved.txt"]], "Changes lists untracked files and renames");
     assert.equal(fg("status", "--porcelain", "--", "fresh.txt"), "?? fresh.txt", "Changes leaves the index alone");
     const modified = changes.files.find((f) => f.path === "child-work.txt");
     const codediff = spawnSync("nvim", ["-u", "NONE", "-i", "NONE", "--headless", "+lua vim.cmd.packadd('codediff.nvim') require('codediff.core.diff')", "+qa!"], { encoding: "utf8" });
     if (codediff.status === 0 && !codediff.stderr) {
-      const diff = await d.loadFileDiff(fixtureRoot, modified);
+      const diff = await rd.loadFileDiff(fixtureRoot, modified);
       assert(!diff.err, diff.err);
       assert.deepEqual(plain(diff.rows.map((r) => [r.left?.parts, r.right?.parts])), [
         [[["child", false], ["-", true], ["work", false]], [["child", false], [" ", true], ["work", false]]],
         [null, [["more", true]]],
       ], "CodeDiff compares the blobs");
-      const added = await d.loadFileDiff(fixtureRoot, changes.files.find((f) => f.path === "fresh.txt"));
+      const added = await rd.loadFileDiff(fixtureRoot, changes.files.find((f) => f.path === "fresh.txt"));
       assert.deepEqual(plain(added.rows.map((r) => [r.left, r.right.n])), [[null, 1]], "An added file has only right lines");
     } else console.log("CodeDiff: codediff.nvim is not installed; its diff was not checked.");
-    const broken = await d.loadFileDiff(fixtureRoot, { left: "f".repeat(40), right: modified.right });
+    const broken = await rd.loadFileDiff(fixtureRoot, { left: "f".repeat(40), right: modified.right });
     assert(broken.err, "A failed CodeDiff gives an error");
-    fg("reset", "--hard"); fg("clean", "-fd");
+    const paths = async (mode) => plain((await rd.filesFor(repo, mode)).map((f) => f.path).filter((p) => !p.startsWith(".wt-")).sort());
+    const index = fg("write-tree");
+    assert.deepEqual(await paths("staged"), ["moved.txt"]);
+    assert.deepEqual(await paths("unstaged"), ["child-work.txt", "fresh.txt"]);
+    assert.equal(fg("write-tree"), index, "Review must preserve partial staging");
 
-    // The files are closed; a click or Enter opens one, and j/k move between them.
-    const popup = new main.namespace.default();
-    const cx = {
-      notify() {}, bind_keys() {}, spawn(fn) { fn(cx); },
-      focus_handle() { return { focus() {}, is_focused() { return false; } }; },
-      timer: { every() {}, after() { return { cancel() {} }; } },
-    };
-    popup.init({}, { ...cx, spawn() {} });
-    const r = row("child", { path: fixtureRoot });
-    Object.assign(popup, { repo: { root: fixtureRoot, top: fixtureRoot, machine: null }, rows: [r], def: "main", view: "list", preview: 2 });
-    const key = popup.previewKey(r);
-    popup.previews[key] = { base: "", cwd: fixtureRoot, files: [{ status: "M", old: "a", path: "a", left: "1", right: "2", add: 1, del: 1 }, { status: "A", old: "b", path: "b", left: "", right: "3", add: null, del: null }] };
-    popup.fileDiffs[JSON.stringify([null, fixtureRoot, "1", "2"])] = { rows: [{ gap: 2 }] };
-    const kinds = () => popup.previewItems(popup.previewFiles()).map((it) => it.kind);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "file"], "Every file starts closed");
-    popup.toggleFile(0, cx);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "file"], "An open file shows its CodeDiff rows");
-    popup.previewHandle.is_focused = () => true;
-    popup.key({ key_char: "j", modifiers: {}, keystroke: "j" }, cx);
-    popup.key({ key_char: " ", modifiers: {}, keystroke: "space" }, cx);
-    assert.equal(popup.fileCursor, 1);
-    assert.deepEqual(plain(popup.previewItems(popup.previewFiles()).at(-1).text), "Binary file.", "Space opens the file under the cursor");
-    popup.toggleFile(0, cx);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "file"], "Opening a file closes the open one");
-    popup.toggleFile(0, cx);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "file"], "A second toggle closes the file");
-    const fileKey = JSON.stringify([null, fixtureRoot, "1", "2"]);
-    popup.fileDiffs[fileKey] = { right: ["a y", "b"], rows: plain(d.diffRows(["a x"], ["a y", "b"], [{ original: { start_line: 1, end_line: 2 }, modified: { start_line: 1, end_line: 3 }, inner_changes: [] }])) };
-    const t = Object.fromEntries(["background", "accent", "border", "selected", "hover", "foreground", "muted", "dim", "raised", "blocked", "input", "ansi1", "ansi2", "ansi3", "ansi4"].map((k) => [k, "#abcdef"]));
-    popup.listView(t, popup.ui(t));
-    const preview = lists.get("wt-preview");
-    assert.equal(preview.count, 3, "Closed files: a summary and two headers in the virtual list");
+    testProps = { folder: fixtureRoot, overlay: "review-popup" };
+    testFocus = { terminal: "t5" };
+    let clip;
+    cx.write_to_clipboard = (text) => { clip = text; };
+    const settle = async () => { while (tasks.length) await Promise.all(tasks.splice(0)); };
+    const panel = new review.namespace.default();
+    panel.init({}, cx);
+    await settle();
+    assert(!panel.error, panel.error);
+    assert.equal(panel.mode, "all");
+    const press = async (key) => { panel.key(key, cx); await settle(); };
+    await press("B");
+    panel.render();
+    panel.filter.set_value("main");
+    panel.at = 0;
+    panel.choose(cx);
+    await settle();
+    assert.equal(panel.mode, "branch");
+    assert.equal(panel.base, "refs/heads/main");
+    await press("a");
+    const current = panel.files.findIndex((f) => f.path === "child-work.txt");
+    panel.at = current;
+    panel.select(cx);
+    await settle();
+    // Keep keyboard and storage checks independent of the installed Neovim plugins.
+    const change = { original: { start_line: 1, end_line: 2 }, modified: { start_line: 1, end_line: 3 } };
+    panel.diff = { left: ["a x"], right: ["a y", "b"], rows: rd.diffRows(["a x"], ["a y", "b"], [change]) };
+    panel.render();
     deferred = true;
-    preview.render({ start: 0, end: preview.count });
+    for (const id of ["review-list", "review-lines"]) {
+      const list = lists.get(id);
+      list.render({ start: 0, end: list.count });
+    }
     deferred = false;
-    preview.on_item_click[0]("file:0", cx);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "row", "file"], "A click on a header opens the file");
-    lists.delete("wt-preview");
-    popup.listView(t, popup.ui(t));
-    assert(!lists.has("wt-preview"), "An open file draws plain rows, which take the mouse");
-
-    // Review comments: a drag over the "+" gutter takes lines, the editor opens below the last.
-    const lineRows = () => popup.previewItems(popup.previewFiles()).filter((it) => it.kind === "row");
-    popup.startDrag(lineRows()[0], 1, { modifiers: {} }, cx);
-    popup.dragTo(2, cx);
-    assert.deepEqual(plain(lineRows().map((it) => it.picked)), [true, true], "The dragged lines show as picked");
-    popup.endDrag(null, cx);
-    assert.deepEqual(plain({ start: popup.composer.start, end: popup.composer.end, lines: popup.composer.lines }), { start: 1, end: 2, lines: ["a y", "b"] });
-    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "row", "composer", "file"], "The editor is below the last line");
-    popup.listView(t, popup.ui(t));
-    popup.commentBox.set_value("Rename y.\n");
-    popup.suggest();
-    assert.equal(popup.commentBox.value(), "Rename y.\n```suggestion\na y\nb\n```\n", "Suggest adds the lines as a suggestion block");
-    popup.saveComment(cx);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(popup.composer, null);
-    assert.deepEqual(plain(kinds()), ["summary", "file", "row", "row", "comment", "file"], "The comment shows below its last line");
-    assert.equal(popup.previewItems(popup.previewFiles())[1].count, 1, "The file's header counts its comments");
-    popup.listView(t, popup.ui(t));
-    assert.equal(JSON.parse(commentFile).comments.length, 1, "The comment is kept in data/git-comments.json");
-    const reopened = new main.namespace.default();
-    reopened.init({}, { ...cx, spawn() {} });
-    await reopened.comments.ready;
-    assert.equal(reopened.comments.list[0]?.body, "Rename y.\n```suggestion\na y\nb\n```", "A popup opened again reads it back");
-
-    // The code moves: the comment follows its lines. They change: it is outdated, first in the file.
-    const { anchor, reviewPrompt } = comments.namespace;
-    const saved = popup.comments.list[0];
-    assert.equal(anchor(saved, ["new", "a y", "b"]), 2, "Lines that moved down are found");
-    assert.equal(anchor(saved, ["a z", "b"]), null, "Changed lines make the comment outdated");
-    popup.fileDiffs[fileKey] = { ...popup.fileDiffs[fileKey], right: ["a z", "b"] };
-    const outdated = popup.previewItems(popup.previewFiles()).find((it) => it.kind === "comment");
-    assert.equal(outdated.where, "outdated");
-    assert.deepEqual(plain(kinds()), ["summary", "file", "comment", "row", "row", "file"], "An outdated comment comes before the rows");
-    popup.fileDiffs[fileKey] = { ...popup.fileDiffs[fileKey], right: ["a y", "b"] };
-
-    // The prompt: each comment's place, its lines, its text, and the suggestion in plain words.
-    const prompt = reviewPrompt("child", [saved]);
-    assert.match(prompt, /^Please address these review comments on child\./);
-    assert(prompt.includes("1. a:1-2\n```\na y\nb\n```\nRename y.\nSuggested change: replace lines 1-2 with:\n```\na y\nb\n```"), prompt);
-    assert(reviewPrompt("x", [{ ...saved, lines: ["```js"], start: 3, end: 3, body: "No." }]).includes("1. a:3\n````\n```js\n````\nNo."), "A fence is longer than the code's backticks");
-
-    // S pastes them into the focused terminal and deletes them; the clipboard goes through clip.sh.
-    let clip = null;
-    const sendCx = { ...cx, write_to_clipboard(text) { clip = text; } };
-    sendCx.spawn = (fn) => fn(sendCx);
+    await press("v"); await press("j"); await press("c");
+    assert.deepEqual(plain(panel.editor.lines), ["a y", "b"]);
+    panel.render();
+    panel.box.set_value("Rename y.");
+    actions.get("review_suggest")();
+    const { start, end } = panel.box.selected_range();
+    assert.equal(panel.box.value().slice(start, end), "a y\nb", "Typing replaces the selected code inside the suggestion");
+    actions.get("review_save")({}, cx);
+    await settle();
+    assert.equal(panel.open.length, 1, panel.error);
+    const saved = panel.open[0];
+    assert.equal(saved.body, "Rename y.\n```suggestion\na y\nb\n```");
+    const { anchor, reviewPrompt, Comments } = comments.namespace;
+    assert.equal(anchor(saved, ["new", "a y", "b"]), 2);
+    assert.equal(anchor(saved, ["a z", "b"]), null);
+    assert.equal(anchor(saved, ["new", "a y", "b", "a y", "b"]), null);
+    assert.match(reviewPrompt("x", [{ ...saved, lines: ["```js"] }]), /````\n```js\n````/);
+    await press("g"); await press("o"); await press("c");
+    panel.box.set_value("Old code");
+    panel.save(cx);
+    await settle();
+    assert.equal(panel.open.length, 2);
+    await press("y");
+    assert.match(clip, /old side/);
+    assert.match(clip, /Suggested change: replace lines 1-2/);
+    await press("x");
+    assert.equal(panel.open.length, 1);
+    const prompt = reviewPrompt(panel.where, [saved]);
+    assert(!prompt.endsWith("\n"));
     calls = [];
     execCalls.length = 0;
     closedOverlays.length = 0;
-    testProps = { overlay: "git-popup" };
-    popup.previewHandle.is_focused = () => false;
-    popup.handle.is_focused = () => true;
-    popup.key({ key_char: "S", modifiers: {}, keystroke: "shift-s" }, sendCx);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(clip, prompt, "The prompt is on the clipboard");
+    await press("S");
     assert.deepEqual(plain(calls.map((c) => c.command)), ["terminal.paste"], "It is pasted, without Enter");
     assert.deepEqual(plain(execCalls.map((c) => [c.command, c.args.slice(-2)])), [
       ["sh", ["save", "/config/herdr-app/cache/git-clip"]], ["setsid", ["restore", "/config/herdr-app/cache/git-clip"]]], "The clipboard is saved before, and restored after");
     assert.deepEqual(clipWrites.at(-1), ["/config/herdr-app/cache/git-clip/text", prompt]);
-    assert.equal(JSON.parse(commentFile).comments.length, 0, "Pasted comments are deleted");
-    assert.deepEqual(closedOverlays, ["git-popup"], "The popup closes");
-    popup.key({ key_char: "S", modifiers: {}, keystroke: "shift-s" }, sendCx);
-    assert.match(popup.message, /No review comments/);
-    popup.handle.is_focused = () => false;
-    popup.message = "";
-
-    // Diff's dropdown shows the default base; a pick loads another list; the default clears the pick.
-    popup.preview = 1;
-    popup.names = { local: new Set(["main", "child"]), remote: new Set(), names: ["child", "main", "refs/remotes/origin/far"] };
-    popup.diffDefaults[d.rowKey(r)] = "main";
-    const loaded = [];
-    popup.loadFiles = (row, mode) => loaded.push(popup.previewKey(row, mode));
-    const defaultKey = popup.previewKey(r, 1);
-    assert.equal(popup.choiceValue("diffbase"), "main", "The dropdown starts on the default base");
-    text.length = 0;
-    popup.listView(t, popup.ui(t));
-    assert(text.includes("Compare with") && text.includes("main"), "The Diff tab shows the base dropdown");
-    popup.showChoice("diffbase", true, cx);
-    assert.equal(popup.dropdown, "diffbase");
-    assert.deepEqual(plain(popup.choiceOptions("diffbase").map((o) => o.label)), ["child", "main", "origin/far"], "Every branch is a choice");
-    popup.pickChoice("diffbase", "refs/remotes/origin/far", cx);
-    assert.equal(popup.dropdown, null);
-    assert.equal(popup.choiceValue("diffbase"), "refs/remotes/origin/far");
-    assert.notEqual(loaded.at(-1), defaultKey, "A picked base has its own list");
-    popup.pickChoice("diffbase", "main", cx);
-    assert.equal(popup.diffBases[d.rowKey(r)], undefined, "The default base clears the pick");
-    assert.equal(loaded.at(-1), defaultKey);
+    assert.equal(clip, prompt, "Only unresolved notes are pasted");
+    assert.deepEqual(closedOverlays, ["review-popup"]);
+    const reopened = new Comments();
+    await reopened.load();
+    assert.equal(reopened.of(panel.scope).length, 2, "Paste preserves notes");
+    await press("m");
+    assert.equal(panel.markState(panel.files[current]), "reviewed");
+    await writeFile(`${fixtureRoot}/child-work.txt`, "Updated by an agent\n");
+    await press("r");
+    assert.equal(panel.markState(panel.files[current]), "changed");
+    await press("u");
+    assert.equal(panel.notes.length, 0, "Notes belong to the comparison");
+    fg("reset", "--hard"); fg("clean", "-fd");
+    await press("a");
+    assert.equal(panel.notes.length, 2, "Notes survive even when a file leaves the diff");
+    panel.render();
+    testProps = testFocus = undefined;
   }
-
-  console.log("Pull and diff base: recorded, remote, default and picked bases, the base dropdown, collapsible CodeDiff files, fast-forward and worktree pulls, refusals, and H/L/p keys passed.");
+  console.log("Pull, branch and working tree comparisons, keyboard review, progress, persistence and handoff passed.");
 } finally {
   await rm(fixtureRoot, { recursive: true, force: true });
   await rm(`${fixtureRoot}.remote.git`, { recursive: true, force: true });
@@ -1468,13 +1440,13 @@ try {
   const settle = async () => { while (tasks.length) await Promise.all(tasks.splice(0)); };
   const popup = new main.namespace.default();
   popup.init({}, { ...cx, spawn() {} });
-  Object.assign(popup, { repo: { root: work, top: work }, rows: [row("main"), row("main", { remote: "origin", path: "" })], def: "main", view: "list", preview: 0, loadPreview() {}, reload: async () => {} });
+  Object.assign(popup, { repo: { root: work, top: work }, rows: [row("main"), row("main", { remote: "origin", path: "" })], def: "main", view: "list", loadPreview() {}, reload: async () => {} });
   popup.listKey("c", cx);
   assert.equal(popup.view, "commit");
   await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(popup.previewFiles().p.files.map((f) => [f.status, f.path]))), [["M", "a.txt"], ["A", "new.txt"]], "Commit lists the changes that it commits");
+  assert.match(popup.summary.join("\n"), /a\.txt[\s\S]*new\.txt/, "Commit lists the changes that it commits");
   popup.render();
-  assert.equal(lists.get("wt-preview").count, 3, "The Commit view shows the Changes list: a summary and two closed files");
+  assert.equal(lists.get("wt-preview").count, 3, "Commit lists both files and totals");
   assert(!text.some((l) => /git add -A/.test(l)), "No card about git add");
   popup.previewHandle.is_focused = () => true;
   popup.key({ key_char: "j", modifiers: {}, keystroke: "j" }, cx);
@@ -1680,9 +1652,10 @@ exec git -C "$2" worktree remove "$p"
 const shellsChildren = new vm.SourceTextModule(await readFile(new URL("../mods/shells/children.js", import.meta.url), "utf8"), { context });
 await shellsChildren.link(() => herdr);
 const shellsData = new vm.SourceTextModule(await readFile(new URL("../mods/shells/data.js", import.meta.url), "utf8"), { context });
-await shellsData.link((name) => ({ herdr, "./children.js": shellsChildren })[name]);
+const shellsUI = await uiKit("shells");
+await shellsData.link((name) => ({ herdr, "./children.js": shellsChildren, "./ui.js": shellsUI })[name]);
 const shellsMod = new vm.SourceTextModule(await readFile(new URL("../mods/shells/main.js", import.meta.url), "utf8"), { context });
-await shellsMod.link(async (name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": shellsData, "./children.js": shellsChildren, "./ui.js": await uiKit("shells") })[name]);
+await shellsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr, "./data.js": shellsData, "./children.js": shellsChildren, "./ui.js": shellsUI })[name]);
 await shellsMod.evaluate();
 const tabsMod = new vm.SourceTextModule(await readFile(new URL("../mods/tabs-tasks/main.js", import.meta.url), "utf8"), { context });
 await tabsMod.link((name) => ({ "gpui-kit": kit, "gpui-base": base, herdr })[name]);
@@ -2066,7 +2039,8 @@ console.log("Tasks: generic jobs, running/ready/failed states, one notification,
   assert(opened.modal, "A click beside the dialog does not close it: only Esc and its buttons do");
   assert.equal(testShared["shells.selected"], "dev", "The dialog opens on a shell of the shown tab");
   assert.deepEqual(blocks(opened.layout).filter((n) => n.content?.terminal).map((n) => n.content.terminal), ["dev"], "The shell is a live terminal in the dialog");
-  assert.deepEqual(blocks(opened.layout).filter((n) => n.content?.mod === "shells").map((n) => n.content.props.part), ["header", "list", "bar", "footer"]);
+  const parts = (layout) => blocks(layout).filter((n) => n.content?.mod === "shells").map((n) => n.content.props);
+  assert.deepEqual(parts(opened.layout).map((p) => p.part), ["header", "list", "bar", "side", "side", "bottom", "footer"]);
   assert(closedOverlays.includes("o-launcher"), "The launcher goes once the dialog is open");
   const first = testShared["shells.overlay"];
 
@@ -2114,6 +2088,11 @@ console.log("Tasks: generic jobs, running/ready/failed states, one notification,
   const keyList = new shellsMod.namespace.default();
   keyList.init({}, cx);
   const press = (k) => keyList.key({ key_char: k, keystroke: k, modifiers: {} }, cx);
+  press("enter");
+  const typing = parts(overlays.at(-1).layout).find((p) => p.part === "list");
+  testProps = { ...typing, overlay: testShared["shells.overlay"] };
+  new shellsMod.namespace.default().init({}, { ...cx, timer: { after() { assert.fail("Enter must leave focus in the terminal"); } } });
+  assert.equal(testShared["shells.shown"], "dev");
   press("x");
   assert(!calls.some((c) => c.command === "terminal.kill"), "One x only asks");
   press("x");

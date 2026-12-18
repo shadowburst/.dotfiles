@@ -24,7 +24,7 @@ import {
   SECTIONS, ago, closeShells, dismiss, folder, openShells, output, placeTask, prune, sections, selected, shells, startViewer, terminalOf, tidyViewers, where,
 } from "./data.js";
 import { pollChildren } from "./children.js";
-import { ICON, STATES, alpha, badge, button, cardBar, empty, footer, header, keyList, loading, search } from "./ui.js";
+import { ICON, STATES, alpha, badge, button, card, cardBar, empty, footer, header, keyList, loading, search } from "./ui.js";
 
 const WORD = { ...STATES, failed: "Failed", running: "Running", ready: "Ready", finished: "Done" };
 const HELP = [{ id: "list", title: "Shells", rows: [
@@ -45,6 +45,10 @@ const HELP = [{ id: "list", title: "Shells", rows: [
 ] }];
 const help = () => Boolean(shared("shells.help"));
 const showHelp = (on) => setShared("shells.help", on);
+function typingIn(terminal) {
+  const f = focused();
+  return !!terminal && !f?.pane && f?.terminal === terminal;
+}
 
 const tone = (t, s) => ({ blocked: t.blocked, failed: t.blocked, working: t.working, running: t.working, ready: t.done, done: t.done })[s.status]
   ?? (s.kind === "agent" ? t.accent : t.dim);
@@ -104,8 +108,8 @@ export default class Shells extends View {
         { keystroke: "enter", action: "shells_enter", context: "ShellsFilter > Input" },
         { keystroke: "escape", action: "shells_escape", context: "ShellsFilter > Input" },
       ]);
-      // A new dialog (another shell shown) gives the keyboard back to where it was.
-      cx.timer.after(50, () => (shared("shells.filtering") ? this.filter.focus() : this.handle.focus()));
+      // Herdr gives the terminal focus on open. Only take it back for list navigation.
+      if (!props().typing) cx.timer.after(50, () => (shared("shells.filtering") ? this.filter.focus() : this.handle.focus()));
       this.warm(cx);
     }
     if (this.part === "output") this.load(cx);
@@ -264,8 +268,7 @@ export default class Shells extends View {
   // ---------------------------------------------------------------- actions
 
   type() {
-    const shown = shared("shells.shown");
-    if (shown) run("pane.focus", { terminal: shown });
+    if (shared("shells.shown")) openShells(shared("shells.selected"), { typing: true });
   }
 
   keep() {
@@ -317,13 +320,20 @@ export default class Shells extends View {
 
   render(cx) {
     const t = theme();
-    if (!["header", "list", "bar", "output", "footer"].includes(this.part)) return div();
+    if (!this.part || this.part === "launcher" || this.part === "poll") return div();
     const box = v_flex().size_full().min_w(0).text_size(13).text_color(t.foreground);
+    if (props().terminal) {
+      const color = typingIn(props().terminal) ? t.accent : t.border;
+      if (this.part === "side") return box.bg(color);
+      box.border_x(1).border_color(color);
+      if (this.part === "bottom") return box.rounded_b(10).border_b(1);
+      box.rounded_t(10).border_t(1);
+      return this.part === "bar" ? box.child(cardBar(t).px(0).child(this.bar(t))) : box;
+    }
     if (this.part === "header") return box.bg(t.popover).child(this.header(t));
-    // The list's card (data.js dialogLayout) paints the background.
     if (this.part === "list") return box.child(this.list(t));
-    if (this.part === "bar") return box.border_b(1).border_color(t.border).child(this.bar(t));
-    if (this.part === "output") return box.child(this.output(t));
+    if (this.part === "output") return box.child(card(t).size_full().child(cardBar(t).px(0).child(this.bar(t)))
+      .child(div().flex_1().min_h(0).child(this.output(t))));
     return box.bg(t.popover).child(this.footer(t));
   }
 
@@ -366,7 +376,7 @@ export default class Shells extends View {
     // edges, 10 px inner padding, 8 px corners. 32 px high, so the bar is 44 px like the shell's.
     const filter = search(t, Input.new(this.filter).flex_1().h(30).text_color(t.foreground), { on: Boolean(shared("shells.filtering")), hint: "/" })
       .key_context("ShellsFilter").flex_1().h(32);
-    return v_flex().size_full()
+    return card(t, !typingIn(shared("shells.shown"))).size_full()
       .on_action("shells_down", (_e, cx) => this.move(1, cx))
       .on_action("shells_up", (_e, cx) => this.move(-1, cx))
       .on_action("shells_enter", (_e, cx) => this.stopFilter(false, cx))

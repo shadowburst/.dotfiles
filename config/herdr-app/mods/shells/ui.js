@@ -145,8 +145,20 @@ export function empty(t, text, icon = null, { error = false } = {}) {
 }
 
 // A card: what a dialog shows in a frame (a list, a preview, an output, a terminal).
-export function card(t) {
-  return v_flex().rounded(10).border(1).border_color(t.border).bg(t.background).overflow_hidden();
+export function card(t, focused = false) {
+  return v_flex().rounded(10).border(1).border_color(focused ? t.accent : t.border).bg(t.background).overflow_hidden();
+}
+
+// Herdr ignores layout focus borders in overlays. Shells draws the edges around the native terminal.
+export function terminalCard(terminal, bar = false) {
+  const edge = (part, px) => ({ type: "block", size: { px }, content: { mod: "shells", props: { part, terminal } } });
+  return { type: "column", resizable: false, radius: 10, background: "background", children: [
+    bar ? edge("bar", 45) : edge("top", 10),
+    { type: "row", resizable: false, children: [
+      edge("side", 1), { type: "block", padding: [0, 10], content: { terminal } }, edge("side", 1),
+    ] },
+    edge("bottom", 10),
+  ] };
 }
 
 // The 44 px bar at the top of a card, with its separator.

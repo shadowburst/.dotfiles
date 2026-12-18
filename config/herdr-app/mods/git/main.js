@@ -1,20 +1,10 @@
-// Git: a native popup for the repository: its worktrees, branches, history and changes.
+// Git: branches, worktrees, and history. R opens Review for the selected row.
 // The list of worktrees and branches is the home view; n, m, a and x open the New, Merge, Adopt and
 // Remove views for the selected row (on a remote row, x deletes that remote branch). The views have
 // no action buttons: ? shows every key (HELP), and the footer shows only the status.
 // Adopt is for a finished task: the worktree goes, and the main checkout switches to its
 // branch, with its uncommitted changes.
-// / filters both panes, H and L (or [ and ]) change the preview, also from a focused preview, z shows
-// one graph line per branch (compact), p pulls the selected branch,
-// Diff compares with a base: a dropdown above its files shows it and takes any branch.
-// Diff and Changes list the files, closed: a click, or Enter and Space with j and k in
-// the focused preview, opens a file's CodeDiff side-by-side diff (codediff.lua), one file
-// at a time. An open file draws its rows as plain elements, not a virtual list, so that
-// they take the mouse: a click on a line with a new side (a "+" shows on hover) starts a
-// review comment, a drag takes several lines (comments.js keeps them).
-// S pastes the selected worktree's comments into the focused terminal as one prompt,
-// copies them as Hex does (clip.sh) and deletes them. The
-// Commit view shows the same Changes list beside the message,
+// / filters both panes, z shows one graph line per branch, p pulls the selected branch,
 // P pushes it (a rejected push asks for a force push with lease), c opens the
 // Commit view (all changes; its Generate button writes the message with `textgen`),
 // and Tab moves keyboard focus.
@@ -31,28 +21,25 @@
 // Choices open with Enter, Space or an arrow; Up/Down select, Enter confirms.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, ScrollHandle, Scrollbar, Textarea, TextareaState, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { appHome, closeOverlay, exec, focused, panes, props, run, settings, spaces, theme } from "herdr";
-import * as fs from "fs/promises";
-import { Comments, anchor, reviewPrompt, scopeOf } from "./comments.js";
+import { h_flex, v_flex, Button, Combobox, Input, InputState, Popup, Scrollbar, Textarea, TextareaState, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
+import { checking, closeOverlay, focused, openOverlay, panes, props, run, settings, spaces, theme } from "herdr";
 import { placeOf, projectMark } from "./project.js";
 import {
-  AGENT_KINDS, PREVIEW_MODES, attach, detectRepo, loadBranches,
-  commit, fetchRemotes, generateCommit, lastFetch, loadConfig, loadFileDiff, loadOpencodeModels, loadPreview, loadRows, mergeBase, prColor, pull, push, rowKey, rowName, rowRef, uniqueName,
+  AGENT_KINDS, attach, detectRepo, loadBranches,
+  commit, commitSummary, fetchRemotes, generateCommit, lastFetch, loadConfig, loadOpencodeModels, loadRows, mergeBase, prColor, pull, push, rowKey, rowName, rowRef, uniqueName,
 } from "./data.js";
 import { Job } from "./job.js";
 import { Graph } from "./graph.js";
 import { startCreation } from "./create.js";
 import { startAdoption, startRemoval } from "./remove.js";
-import { alpha, badge, button, card, cardBar, empty, footer, header, iconButton, kbd, keyList, loading, refreshIcon, search, segment, segments } from "./ui.js";
+import { alpha, badge, button, card, cardBar, empty, footer, header, iconButton, kbd, keyList, loading, refreshIcon, search } from "./ui.js";
 
 const CHOICES = ["workspace", "agent", "model", "effort", "branch", "base"];
 const CHOICE_KEYS = ["up", "down", "enter", "escape", "tab", "shift-tab"];
-const LABELS = { workspace: "Workspace", prompt: "Task", agent: "Harness", model: "Model", effort: "Effort", branch: "Branch", base: "Base", diffbase: "Compare with" };
+const LABELS = { workspace: "Workspace", prompt: "Task", agent: "Harness", model: "Model", effort: "Effort", branch: "Branch", base: "Base" };
 const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const OWN = (name) => `mods/git/${name}.svg`;
-const CHANGES = PREVIEW_MODES.indexOf("changes"), DIFF = PREVIEW_MODES.indexOf("diff");
 
 // The key list that ? shows. Keys are split on spaces, one chip each; keep it in step with key().
 const HELP = [
@@ -63,7 +50,7 @@ const HELP = [
     ["/", "Filter the branches"],
     ["n", "New worktree"],
     ["c", "Commit every change"],
-    ["S", "Paste the review comments into the focused terminal, then delete them"],
+    ["R", "Review the selected branch or worktree"],
     ["p", "Pull"],
     ["P", "Push"],
     ["f", "Fetch all remotes"],
@@ -73,28 +60,13 @@ const HELP = [
     ["X", "Remove the worktree and its branch"],
     ["q Esc", "Close"],
   ] },
-  { id: "preview", title: "Preview", rows: [
-    ["H L [ ]", "Previous or next tab: Graph, Diff, Changes"],
-    ["z", "Graph: one line per branch, or every commit"],
-    ["Tab ⇧Tab", "Move the keyboard between the list and the preview"],
-    ["Ctrl-d Ctrl-u", "Scroll the preview"],
-  ] },
-  { id: "graph", title: "Focused graph", rows: [
+  { id: "preview", title: "Commits", rows: [
+    ["z", "One line per branch, or every commit"],
+    ["Tab ⇧Tab", "Move between branches, commits and details"],
     ["j k g G", "Select a commit"],
     ["↵", "Show the commit's details"],
     ["r", "Go back to the selected branch"],
     ["Esc", "Close the details"],
-  ] },
-  { id: "files", title: "Focused Diff and Changes", rows: [
-    ["j k g G", "Select a file"],
-    ["↵ Space o", "Open the file's diff (it closes the open one), or close it"],
-  ] },
-  { id: "comment", title: "Review comments", rows: [
-    ["Click", "Comment on a line with a new side; drag for several lines, Shift-click to add lines"],
-    ["Ctrl-↵", "Save the comment (empty: delete it)"],
-    ["Ctrl-s", "Suggest a change: the lines as a suggestion block"],
-    ["Esc", "Cancel"],
-    ["S", "Paste every comment of the worktree, then delete them"],
   ] },
   { id: "filter", title: "Filter", rows: [
     ["↓ ↑ Ctrl-j Ctrl-k", "Select the next or previous branch"],
@@ -205,26 +177,7 @@ export default class Worktrees extends View {
     this.rows = [];
     this.def = "";
     this.cursor = 0;
-    this.preview = 0;
-    this.scroll = 0;
-    this.previews = {};
-    this.shownPreviews = {}; // the last file list of each row, whatever its commit
-    this.opened = new Set(); // the open files of the Diff and Changes tabs
-    this.fileDiffs = {}; // CodeDiff's rows by blob pair: null while it loads
-    this.fileCursor = 0;
-    // Review comments: the drag over the "+" gutter ({ scope, file, right, from, to }), and
-    // the open editor ({ scope, file, start, end, lines, id? }: id when it edits one).
-    this.comments = new Comments();
-    cx.spawn(async (cx) => { await this.comments.ready; cx.notify(); });
-    this.drag = null;
-    this.composer = null;
-    this.commentBox = TextareaState.new({ placeholder: "Leave a comment. Ctrl-s suggests a change; Ctrl-↵ saves." });
-    this.commentBox.set_auto_grow?.(3, 14);
-    this.plainScroll = ScrollHandle.new(); // the open file's plain rows (filesView)
-    this.plainRows = 30;
-    // The Diff tab's base per row: the one picked in its dropdown, and diffBase's.
-    this.diffBases = {};
-    this.diffDefaults = {};
+    this.summary = [];
     this.message = "";
     this.ok = false;
     this.progress = null; // a background task's "Removing x…": a key press does not clear it
@@ -241,7 +194,7 @@ export default class Worktrees extends View {
     this.previewHandle = cx.focus_handle();
     this.graph = new Graph(cx, (key, cx) => this.selectRef(key, cx));
     this.choiceScroll = VirtualListScrollHandle.new();
-    this.choiceHandles = Object.fromEntries([...CHOICES, "launch", "diffbase"].map((f) => [f, cx.focus_handle()]));
+    this.choiceHandles = Object.fromEntries([...CHOICES, "launch"].map((f) => [f, cx.focus_handle()]));
     this.choiceSearch = InputState.new({ placeholder: "Type to search…" });
     this.choiceSearch.on("change", (_e, cx) => this.filterChoices(cx));
     this.choiceQuery = "";
@@ -255,7 +208,7 @@ export default class Worktrees extends View {
       this.searchTimer?.cancel();
       this.searchTimer = cx.timer.after(120, (cx) => {
         this.listScroll.scroll_to_item(0);
-        this.loadPreview(cx, false, true);
+        this.loadPreview(cx, true);
         cx.notify();
       });
       cx.notify();
@@ -264,6 +217,7 @@ export default class Worktrees extends View {
       this.filtering = true;
       cx.notify();
     });
+    this.filter.on("blur", (_e, cx) => { this.filtering = false; cx.notify(); });
     this.filtering = false;
 
     this.prompt = TextareaState.new({ placeholder: "What should the agent do? Leave empty to only set up the branch's worktree." });
@@ -283,6 +237,7 @@ export default class Worktrees extends View {
     // The Commit view's message; it stays while the same row is committed again.
     this.commitMsg = TextareaState.new({ placeholder: "type(scope): summary\n\nWhy this change" });
     this.commitMsg.on("change", (_e, cx) => cx.notify());
+    this.commitMsg.on("focus", (_e, cx) => cx.notify());
     this.commitFor = null;
     this.generating = false;
     this.branch = InputState.new({ placeholder: "Named from the task" });
@@ -322,9 +277,6 @@ export default class Worktrees extends View {
       { keystroke: "ctrl-g", action: "wt_generate", context: "Worktrees" },
       { keystroke: "ctrl-g", action: "wt_generate", context: "WtPrompt > Input" },
       ...["enter", "shift-enter"].map((keystroke) => ({ keystroke, action: "wt_newline", context: "WtPrompt > Input" })),
-      { keystroke: "ctrl-enter", action: "wt_comment_save", context: "WtComment > Input" },
-      { keystroke: "ctrl-s", action: "wt_comment_suggest", context: "WtComment > Input" },
-      ...["enter", "shift-enter"].map((keystroke) => ({ keystroke, action: "wt_comment_newline", context: "WtComment > Input" })),
       ...["up", "down", "enter"].map((keystroke) => ({
         keystroke, action: `wt_branch_${keystroke}`, context: "WtBranch > Input",
       })),
@@ -341,10 +293,11 @@ export default class Worktrees extends View {
     ]);
 
     this.handle.focus();
-    cx.timer.after(600, () => this.view === "list" && !this.filtering && this.handle.focus());
+    cx.timer.after(600, () => this.view === "list" && !this.filtering && !this.graph.focused && this.handle.focus());
     cx.timer.every(5000, (cx) => {
       if (this.repo && this.view === "list" && !this.busy && !this.reloading && !this.fetching) cx.spawn((cx) => this.reload(cx));
     });
+    if (checking()) return;
     cx.spawn(async (cx) => {
       this.cfg = await loadConfig();
       this.repo = await detectRepo(props()?.folder ?? callerFolder(this.workspace), this.machine);
@@ -438,7 +391,7 @@ export default class Worktrees extends View {
       if (!fast) saveStatus(repo, this.def, this.rows);
     }
     this.fetched = fetched;
-    this.loadPreview(cx, true, !before || before !== (this.current() && rowKey(this.current())));
+    this.loadPreview(cx, !before || before !== (this.current() && rowKey(this.current())));
     cx.notify();
     if (this.reloadAgain) return this.reload(cx);
   }
@@ -520,8 +473,15 @@ export default class Worktrees extends View {
     }
     Object.assign(this, { view: "commit", sel: r, out: [], running: false, failed: false, fileCursor: 0 });
     this.setMessage("", false);
-    this.scrollPreview(-Infinity);
-    if (!refusal(r, "commit")) this.loadFiles(r, CHANGES, true, cx);
+    this.summary = [];
+    this.previewScroll.scroll_to_item(0);
+    if (!refusal(r, "commit")) cx.spawn(async (cx) => {
+      const result = await commitSummary(r.path, this.repo.machine);
+      if (this.view !== "commit" || this.sel !== r) return;
+      this.summary = result.ok ? result.out.trimEnd().split("\n") : [];
+      if (!result.ok) this.setMessage(result.err || "Cannot read changes.", false);
+      cx.notify();
+    });
     if (refusal(r, "commit")) this.handle.focus();
     else this.commitMsg.focus();
     cx.notify();
@@ -633,293 +593,20 @@ export default class Worktrees extends View {
     const n = this.visible().length;
     this.cursor = Math.min(Math.max(this.cursor + d, 0), Math.max(n - 1, 0));
     this.listScroll.scroll_to_item(this.cursor);
-    this.fileCursor = 0;
-    this.scrollPreview(-Infinity);
-    this.loadPreview(cx, false, true);
+    this.loadPreview(cx, true);
     cx.notify();
   }
 
-  // An open file's plain rows only reveal a row with the least move: going down, the
-  // page's last row is revealed (plainRows: what the area shows, from its height).
-  scrollPreview(d) {
-    this.scroll = Math.max(this.scroll + d, 0);
-    this.previewScroll.scroll_to_item(this.scroll, "top");
-    this.plainScroll.scroll_to_item(d > 0 ? this.scroll + this.plainRows : this.scroll);
+  loadPreview(cx, reveal = false) {
+    this.graph.configure(this.repo.root, this.visible(), this.current(), cx, reveal, this.repo.machine);
   }
 
-  setPreview(mode, cx) {
-    // From a focused preview ([ and ]), the keyboard stays in the preview pane.
-    const inPreview = this.previewHandle.is_focused() || this.graph.handle.is_focused() || this.graph.detailsHandle.is_focused();
-    this.preview = (mode + PREVIEW_MODES.length) % PREVIEW_MODES.length;
-    this.fileCursor = 0;
-    this.scrollPreview(-Infinity);
-    this.loadPreview(cx, false, this.preview === 0);
-    (!inPreview ? this.handle : this.preview === 0 ? this.graph.handle : this.previewHandle).focus();
-    cx.notify();
-  }
-
-  // `exact: false`: the row's key for any commit (see shownPreviews). Diff's picked base is part of it.
-  previewKey(r, mode = this.preview, exact = true) {
-    return JSON.stringify([this.repo.machine, this.repo.root, mode, rowKey(r), this.diffPick(r, mode), ...(exact ? [r.sha] : [])]);
-  }
-
-  diffPick(r, mode = DIFF) {
-    return mode === DIFF ? this.diffBases[rowKey(r)] ?? "" : "";
-  }
-
-  // Diff compares the selected row with another base; its default base clears the pick.
-  setDiffBase(value, cx) {
+  review() {
     const r = this.current();
-    this.dropdown = null;
-    this.previewHandle.focus();
-    if (!r) return cx.notify();
-    const key = rowKey(r);
-    if (value === this.diffDefaults[key]) delete this.diffBases[key];
-    else this.diffBases[key] = value;
-    this.fileCursor = 0;
-    this.scrollPreview(-Infinity);
-    this.loadFiles(r, DIFF, false, cx);
-    cx.notify();
-  }
-
-  loadPreview(cx, refresh = false, reveal = false) {
-    const r = this.current();
-    this.graph.configure(this.repo.root, this.visible(), r, cx, reveal, this.repo.machine);
-    this.loadFiles(r, this.preview, refresh, cx);
-  }
-
-  // The file list of a row in the Diff or Changes mode.
-  loadFiles(r, mode, refresh, cx) {
-    if (mode === 0 || !r || (!refresh && this.previewKey(r, mode) in this.previews)) return;
-    const key = this.previewKey(r, mode);
-    const repo = this.repo;
-    if (!(key in this.previews)) this.previews[key] = null;
-    cx.spawn(async (cx) => {
-      const p = this.previews[key] = await loadPreview(repo.root, this.def, r, mode, repo.machine, this.diffPick(r, mode));
-      if (mode === DIFF) this.diffDefaults[rowKey(r)] = p.defaultBase;
-      this.shownPreviews[this.previewKey(r, mode, false)] = p;
-      for (const f of p.files) if (this.opened.has(this.openKey(r, mode, f))) this.loadFile(p, f, cx);
-      cx.notify();
-    });
-  }
-
-  openKey(r, mode, f) {
-    return JSON.stringify([this.repo.machine, rowKey(r), mode, f.path]);
-  }
-
-  diffKey(p, f) {
-    return JSON.stringify([this.repo.machine, p.cwd, f.left, f.right]);
-  }
-
-  // The file list on screen: the selected row's Diff or Changes tab, or the Changes of
-  // the row that the Commit view commits. Null on the Graph tab, or while it loads.
-  previewFiles() {
-    const [r, mode] = this.view === "commit" ? [this.sel, CHANGES] : [this.current(), this.preview];
-    // A branch that moved keeps its last list on screen until the new one is ready.
-    const p = r && mode !== 0 ? this.previews[this.previewKey(r, mode)] ?? this.shownPreviews[this.previewKey(r, mode, false)] : null;
-    return p ? { r, p, mode } : null;
-  }
-
-  loadFile(p, f, cx) {
-    const key = this.diffKey(p, f);
-    if (f.add === null || key in this.fileDiffs) return;
-    this.fileDiffs[key] = null;
-    const on = this.repo.machine;
-    cx.spawn(async (cx) => {
-      this.fileDiffs[key] = await loadFileDiff(p.cwd, f, on);
-      cx.notify();
-    });
-  }
-
-  // Opens or closes a file of the Diff or Changes tab. One file is open at a time: its rows
-  // are plain elements (filesView), which a long list of them would make slow.
-  toggleFile(i, cx) {
-    const sel = this.previewFiles(), f = sel?.p.files[i];
-    if (!f) return;
-    this.fileCursor = i;
-    this.drag = null;
-    if (this.composer) this.closeComposer();
-    const key = this.openKey(sel.r, sel.mode, f);
-    if (this.opened.has(key)) this.opened.delete(key);
-    else {
-      this.opened = new Set([key]);
-      this.loadFile(sel.p, f, cx);
-    }
-    const at = this.previewItems(sel).findIndex((it) => it.kind === "file" && it.i === i);
-    this.previewScroll.scroll_to_item(at, "top");
-    this.plainScroll.scroll_to_item(at);
-    cx.notify();
-  }
-
-  moveFile(d, cx) {
-    const sel = this.previewFiles();
-    if (!sel?.p.files.length) return;
-    this.fileCursor = Math.min(Math.max(this.fileCursor + d, 0), sel.p.files.length - 1);
-    const at = this.previewItems(sel).findIndex((it) => it.kind === "file" && it.i === this.fileCursor);
-    this.previewScroll.scroll_to_item(at, "center");
-    this.plainScroll.scroll_to_item(at);
-    cx.notify();
-  }
-
-  // ---------------------------------------------------------------- review comments
-
-  scope(r) {
-    return scopeOf(this.repo.machine, this.repo.root, rowKey(r));
-  }
-
-  // A press on a line's "+" starts a drag; Shift extends the open editor's lines instead.
-  startDrag(it, n, e, cx) {
-    const c = this.composer;
-    if (e.modifiers?.shift && c && !c.id && c.scope === it.scope && c.file === it.f.path) {
-      return this.openComposer({ ...c, start: Math.min(c.start, n), end: Math.max(c.end, n), body: this.commentBox.value() }, it.right, cx);
-    }
-    this.drag = { scope: it.scope, file: it.f.path, right: it.right, from: n, to: n };
-    cx.notify();
-  }
-
-  dragTo(n, cx) {
-    if (!this.drag || n === undefined || n === this.drag.to) return;
-    this.drag.to = n;
-    cx.notify();
-  }
-
-  // The release: on a row (n), else anywhere in the popup (the last row the drag reached).
-  endDrag(n, cx) {
-    const d = this.drag;
-    if (!d) return;
-    this.drag = null;
-    if (n !== undefined && n !== null) d.to = n;
-    this.openComposer({ scope: d.scope, file: d.file, start: Math.min(d.from, d.to), end: Math.max(d.from, d.to) }, d.right, cx);
-  }
-
-  openComposer(c, right, cx) {
-    this.composer = { ...c, lines: right ? right.slice(c.start - 1, c.end) : c.lines };
-    this.commentBox.set_value(c.body ?? "");
-    this.commentBox.focus();
-    cx.notify();
-  }
-
-  closeComposer() {
-    this.composer = null;
-    this.commentBox.set_value("");
-    this.previewHandle.focus();
-  }
-
-  saveComment(cx) {
-    const c = this.composer;
-    if (!c) return;
-    const body = this.commentBox.value().trim();
-    this.closeComposer();
-    const { scope, file, start, end, lines, id } = c;
-    const write = body ? this.comments.save({ id, scope, file, start, end, lines, body }) : id ? this.comments.remove([id]) : null;
-    this.persist(write, cx);
-    cx.notify();
-  }
-
-  deleteComment(id, cx) {
-    if (this.composer?.id === id) this.closeComposer();
-    this.persist(this.comments.remove([id]), cx);
-    cx.notify();
-  }
-
-  persist(write, cx) {
-    if (!write) return;
-    cx.spawn(async (cx) => {
-      try {
-        await write;
-      } catch (e) {
-        this.setMessage(`Cannot save the review comments: ${e.message ?? e}`, false);
-      }
-      cx.notify();
-    });
-  }
-
-  // The editor's lines as GitHub's suggestion block, at the cursor.
-  suggest() {
-    const c = this.composer;
-    if (c) this.commentBox.replace(`\`\`\`suggestion\n${c.lines.join("\n")}\n\`\`\`\n`);
-  }
-
-  // S: the selected worktree's comments as one prompt, pasted into the focused terminal
-  // without Enter. The clipboard keeps its item: clip.sh saves it, the text goes in its
-  // history (Noctalia), then it comes back. The pasted comments are deleted.
-  inject(cx) {
-    const r = this.view === "commit" ? this.sel : this.current();
-    if (!r || this.busy || !this.repo) return;
-    const list = this.comments.of(this.scope(r));
-    if (!list.length) return this.fail(`No review comments on ${rowName(r)}.`, cx);
-    const text = reviewPrompt(rowName(r), list);
-    const dir = `${appHome()}/cache/git-clip`, script = `${appHome()}/mods/git/clip.sh`;
-    this.busy = "Pasting the review comments…";
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        await fs.mkdir(dir, { recursive: true });
-        await fs.writeFile(`${dir}/text`, text);
-        await exec("sh", [script, "save", dir]);
-        cx.write_to_clipboard(text);
-        run("terminal.paste");
-        await this.comments.remove(list.map((c) => c.id));
-        await exec("setsid", ["-f", "sh", script, "restore", dir]);
-      } catch (e) {
-        this.busy = null;
-        return this.fail(`Cannot paste the review comments: ${e.message ?? e}`, cx);
-      }
-      this.busy = null;
-      this.close();
-    });
-  }
-
-  // The rows of the Diff and Changes tabs: a summary, then each file's header and,
-  // when it is open, its diff rows or a note.
-  previewItems({ r, p, mode }) {
-    const items = [];
-    if (!p.files.length) return items;
-    const sum = (k) => p.files.reduce((n, f) => n + (f[k] ?? 0), 0);
-    items.push({ kind: "summary", key: "summary", size: 30, add: sum("add"), del: sum("del") });
-    const scope = this.scope(r);
-    p.files.forEach((f, i) => {
-      const open = this.opened.has(this.openKey(r, mode, f));
-      const comments = this.comments.of(scope, f.path);
-      items.push({ kind: "file", key: `file:${i}`, size: 30, f, i, open, count: comments.length });
-      if (!open) return;
-      const note = (text, tone) => items.push({ kind: "note", key: `note:${i}`, size: 30, text, tone });
-      const diff = this.fileDiffs[this.diffKey(p, f)];
-      if (f.add === null) note("Binary file.");
-      else if (!diff) note("Loading CodeDiff…");
-      else if (diff.err) note(`CodeDiff failed: ${diff.err}`, "error");
-      else if (!diff.rows.length) note(f.status === "R" ? "Renamed without changes." : "No content changes.");
-      else this.fileRows(items, { f, i, scope, comments, diff });
-    });
-    return items;
-  }
-
-  // An open file's rows, each comment below its last line, and the editor below its own.
-  // A comment whose lines are gone (outdated) or hidden in a gap comes first.
-  fileRows(items, { f, i, scope, comments, diff }) {
-    const right = diff.right ?? [];
-    const shown = new Set(diff.rows.map((row) => row.right?.n).filter(Boolean));
-    const below = new Map(), noted = new Set();
-    const ed = this.composer?.scope === scope && this.composer.file === f.path ? this.composer : null;
-    const comment = (c, at, where) => (ed?.id === c.id
-      ? { kind: "composer", key: "composer", ...(where ? { where } : {}) }
-      : { kind: "comment", key: `comment:${c.id}`, c, at, where });
-    for (const c of comments) {
-      const at = anchor(c, right), end = at === null ? null : at + c.end - c.start;
-      if (at !== null && shown.has(end)) {
-        below.set(end, [...(below.get(end) ?? []), comment(c, at)]);
-        for (let n = at; n <= end; n++) noted.add(n);
-      } else items.push(comment(c, at, at === null ? "outdated" : "hidden"));
-    }
-    const d = this.drag?.scope === scope && this.drag.file === f.path ? this.drag : null;
-    const [lo, hi] = d ? [Math.min(d.from, d.to), Math.max(d.from, d.to)] : ed && !ed.id ? [ed.start, ed.end] : [0, -1];
-    diff.rows.forEach((row, j) => {
-      const n = row.right?.n;
-      items.push({ kind: "row", key: `row:${i}:${j}`, size: 18, row, f, scope, right, picked: n >= lo && n <= hi, noted: noted.has(n) });
-      if (n === undefined) return;
-      items.push(...(below.get(n) ?? []));
-      if (ed && !ed.id && ed.end === n) items.push({ kind: "composer", key: "composer" });
-    });
+    if (!r) return;
+    openOverlay({ mod: "review", kind: "dialog", width: 0.94, height: 0.9,
+      props: { folder: r.path || this.repo.top, machine: this.repo.machine, target: rowRef(r), def: this.def } });
+    this.close();
   }
 
   selectRef(key, cx) {
@@ -943,16 +630,12 @@ export default class Worktrees extends View {
 
   listKey(key, cx) {
     if (!this.repo) return ["escape", "q"].includes(key) && this.close();
-    const page = 10;
     switch (key) {
       case "j": case "down": return this.move(1, cx);
       case "k": case "up": return this.move(-1, cx);
       case "g": case "home": return this.move(-this.rows.length, cx);
       case "G": case "end": return this.move(this.rows.length, cx);
-      case "ctrl-d": this.scrollPreview(page); return cx.notify();
-      case "ctrl-u": this.scrollPreview(-page); return cx.notify();
-      case "L": case "]": return this.setPreview(this.preview + 1, cx);
-      case "H": case "[": return this.setPreview(this.preview - 1, cx);
+      case "R": return this.review();
       case "p": return this.pullCurrent(cx);
       case "P": return this.pushCurrent(cx);
       case "c": return this.openCommit(cx);
@@ -970,10 +653,8 @@ export default class Worktrees extends View {
     }
   }
 
-  // The graph's one line per branch; from the Diff or Changes tab, it also shows the graph.
   toggleCompact(cx) {
     this.graph.toggleCompact(cx);
-    if (this.preview !== 0) this.setPreview(0, cx);
     cx.notify();
   }
 
@@ -1033,7 +714,7 @@ export default class Worktrees extends View {
 
   // Model option keys include the provider; saved selections keep the native IDs.
   options(field, kind = this.agent, sel = this.selections?.[kind] ?? {}) {
-    if (field === "base" || field === "branch" || field === "diffbase") return (field === "branch" ? [...this.names.local] : this.names.names)
+    if (field === "base" || field === "branch") return (field === "branch" ? [...this.names.local] : this.names.names)
       .map((name) => ({ value: name, label: name.replace(/^refs\/remotes\//, "") }));
     if (field === "workspace") {
       return spaces().map((s) => ({ value: s.id, label: s.machine ? `${s.name} · ${s.machine}` : s.name, space: s }));
@@ -1057,10 +738,6 @@ export default class Worktrees extends View {
   choiceValue(field) {
     if (field === "base") return this.base.value().trim();
     if (field === "branch") return this.branch.value().trim();
-    if (field === "diffbase") {
-      const r = this.current();
-      return r ? this.diffBases[rowKey(r)] ?? this.diffDefaults[rowKey(r)] ?? "" : "";
-    }
     if (field === "workspace") return this.workspace;
     if (field === "agent") return this.agent;
     const sel = this.selections[this.agent];
@@ -1179,10 +856,6 @@ export default class Worktrees extends View {
         if (!this.selections) this.restoreForm();
         this.view = "new";
         this.rows = [];
-        this.previews = {};
-        this.shownPreviews = {};
-        this.diffBases = {};
-        this.diffDefaults = {};
         this.filter.set_value("");
         this.setRows(list.def, attach(list.rows, machine));
         this.base.set_value(names.names.includes(repo.base) ? repo.base : names.names[0] ?? "");
@@ -1207,7 +880,6 @@ export default class Worktrees extends View {
     const option = this.options(field).find((o) => o.value === value);
     if (!option) return;
     if (field === "workspace") return this.selectWorkspace(value, cx);
-    if (field === "diffbase") return this.setDiffBase(value, cx);
     if (field === "agent") this.agent = value;
     else if (field === "base") this.base.set_value(value);
     else if (field === "branch") {
@@ -1228,7 +900,7 @@ export default class Worktrees extends View {
   }
 
   showChoice(field, open, cx) {
-    if (field !== "diffbase") this.field = this.fields().indexOf(field);
+    this.field = this.fields().indexOf(field);
     if (field === "branch") {
       this.dropdown = open ? field : null;
       this.choiceAt = -1;
@@ -1242,7 +914,7 @@ export default class Worktrees extends View {
     const value = this.choiceValue(field);
     this.choiceAt = Math.max(0, this.options(field).findIndex((o) => o.value === value));
     if (this.dropdown) this.scrollChoice(field);
-    (this.dropdown ? this.choiceSearch : field === "diffbase" ? this.previewHandle : this.choiceHandles[field]).focus();
+    (this.dropdown ? this.choiceSearch : this.choiceHandles[field]).focus();
     cx.notify();
   }
 
@@ -1252,7 +924,6 @@ export default class Worktrees extends View {
     const opts = this.choiceOptions(field);
     if (key === "escape") this.showChoice(field, false, cx);
     else if (key === "tab" || key === "shift-tab") {
-      if (field === "diffbase") return this.showChoice(field, false, cx);
       this.tab(key === "tab" ? 1 : -1, cx);
     }
     else if (key === "enter" || key === "space") this.pickChoice(field, opts[this.choiceAt]?.value, cx);
@@ -1449,8 +1120,8 @@ export default class Worktrees extends View {
 
   // Keys while no text field has the keyboard. Tab comes as an action.
   key(e, cx) {
-    const graphFocus = this.view === "list" && this.preview === 0 && (this.graph.handle.is_focused() || this.graph.detailsHandle.is_focused());
-    const previewFocus = ((this.view === "list" && this.preview !== 0) || this.view === "commit") && this.previewHandle.is_focused();
+    const graphFocus = this.view === "list" && this.graph.focused;
+    const previewFocus = this.view === "commit" && this.previewHandle.is_focused();
     if (!this.handle.is_focused() && !graphFocus && !previewFocus && !Object.values(this.choiceHandles).some((h) => h.is_focused())) return;
     // A printable key by its character, so G, X and / work on every keyboard layout.
     const m = e.modifiers;
@@ -1458,21 +1129,18 @@ export default class Worktrees extends View {
     const key = typed ? e.key_char : e.keystroke;
     if (key === "?" || (this.help && key === "q")) return this.showHelp(!this.help, cx);
     if (this.help || this.busy || key === "tab" || key === "shift-tab" || key === "escape") return;
-    if (key === "S" && (this.view === "list" || this.view === "commit")) return this.inject(cx);
     // A focused pane keeps its navigation keys; every other key acts as in the list.
     if (graphFocus && this.graph.key(key, cx)) return;
     if (previewFocus) {
-      if (["j", "down"].includes(key)) return this.moveFile(1, cx);
-      if (["k", "up"].includes(key)) return this.moveFile(-1, cx);
-      if (["g", "home"].includes(key)) return this.moveFile(-Infinity, cx);
-      if (["G", "end"].includes(key)) return this.moveFile(Infinity, cx);
-      if (["enter", "space", "o"].includes(key)) return this.toggleFile(this.fileCursor, cx);
-      if (["ctrl-d", "ctrl-u"].includes(key)) {
-        this.scrollPreview(key === "ctrl-d" ? 10 : -10);
-        return cx.notify();
+      const step = { j: 1, down: 1, k: -1, up: -1, g: -Infinity, G: Infinity, "ctrl-d": 10, "ctrl-u": -10 }[key];
+      if (step) {
+        this.fileCursor = Math.max(0, Math.min(this.summary.length - 1, this.fileCursor + step));
+        this.previewScroll.scroll_to_item(this.fileCursor);
+        cx.notify();
       }
+      return;
     }
-    if ((graphFocus || previewFocus) && (this.view !== "list" || ["enter", "g", "G", "home", "end"].includes(key))) return;
+    if (graphFocus && ["enter", "g", "G", "home", "end"].includes(key)) return;
     if (this.message && !this.failed) this.message = "";
     const field = this.fields()[this.field];
     if (this.view === "new" && CHOICES.includes(field) && typed && !this.dropdown) {
@@ -1502,7 +1170,7 @@ export default class Worktrees extends View {
     }
     if (this.view === "list") {
       if (this.filtering) this.stopFilter(false, cx);
-      const handles = this.preview === 0 ? [this.handle, this.graph.handle, ...(this.graph.details ? [this.graph.detailsHandle] : [])] : [this.handle, this.previewHandle];
+      const handles = [this.handle, this.graph.handle, ...(this.graph.details ? [this.graph.detailsHandle] : [])];
       const at = Math.max(0, handles.findIndex((h) => h.is_focused()));
       handles[(at + step + handles.length) % handles.length].focus();
       cx.notify();
@@ -1511,11 +1179,6 @@ export default class Worktrees extends View {
 
   escape(cx) {
     if (this.help) return this.showHelp(false, cx);
-    if (this.composer || this.drag) {
-      this.drag = null;
-      if (this.composer) this.closeComposer();
-      return cx.notify();
-    }
     // A running action goes on without the popup.
     if (this.watching) return this.close();
     if (this.busy || this.running) return;
@@ -1535,7 +1198,7 @@ export default class Worktrees extends View {
   // ---------------------------------------------------------------- view
 
   render() {
-    this.graph.enabled = this.view === "list" && this.preview === 0;
+    this.graph.enabled = this.view === "list";
     const t = theme();
     const ui = this.ui(t);
     let body;
@@ -1567,11 +1230,6 @@ export default class Worktrees extends View {
         if (text !== undefined) (this.view === "commit" ? this.commitMsg : this.prompt).replace(text);
       })
       .on_action("wt_newline", () => (this.view === "commit" ? this.commitMsg : this.prompt).replace("\n"))
-      .on_action("wt_comment_save", (_e, cx) => this.saveComment(cx))
-      .on_action("wt_comment_suggest", () => this.suggest())
-      .on_action("wt_comment_newline", () => this.commentBox.replace("\n"))
-      // A drag released outside the rows still ends there.
-      .on_mouse_up("left", (_e, cx) => this.endDrag(null, cx))
       .on_action("wt_tab", (_e, cx) => this.tabKey(1, cx))
       .on_action("wt_shift_tab", (_e, cx) => this.tabKey(-1, cx))
       .on_action("wt_down", (_e, cx) => this.move(1, cx))
@@ -1609,8 +1267,11 @@ export default class Worktrees extends View {
     const icon = this.help ? OWN("keyboard") : { new: ICON("plus"), merge: ICON("git-compare"), adopt: ICON("circle-check"), remove: ICON("archive"), commit: OWN("git-commit"), push: OWN("upload") }[this.view] ?? ICON("git-branch");
     const where = this.repo ? [svg(ICON("folder")).size(12), div().truncate().child(this.repo.machine ? `${this.repo.name} · ${this.repo.machine}` : this.repo.name),
       div().text_color(t.dim).child("·"), svg(ICON("branch")).size(12), div().truncate().child(this.repo.base)] : [];
-    const fetch = this.repo && this.view === "list" && !this.help
-      ? [iconButton(t, "wt-fetch", refreshIcon(Boolean(this.fetching)), "Fetch all remotes (f)", (_e, cx) => this.fetchAll(cx), { disabled: Boolean(this.fetching) })] : [];
+    const fetch = [];
+    if (this.repo && this.view === "list" && !this.help) {
+      if (this.fetched) fetch.push(div().text_size(11.5).text_color(t.dim).child(`Fetched ${new Date(this.fetched).toLocaleString()}`));
+      fetch.push(iconButton(t, "wt-fetch", refreshIcon(Boolean(this.fetching)), "Fetch all remotes", (_e, cx) => this.fetchAll(cx), { disabled: Boolean(this.fetching) }));
+    }
     return header(t, { id: "wt", icon, title, subtitle: h_flex().min_w(0).gap(6).items_center().children(where), actions: fetch,
       close: (cx) => this.escape(cx), closeTip: "Back or close (Esc)", closeDisabled: Boolean((this.busy || this.running) && !this.watching) });
   }
@@ -1641,8 +1302,7 @@ export default class Worktrees extends View {
 
   listView(t, ui) {
     const rows = this.visible();
-    const mono = settings().font_family ?? "JetBrains Mono";
-    const filter = search(t, Input.new(this.filter).flex_1().h(30).text_color(t.foreground), { on: this.filtering, hint: "/" }).key_context("WtFilter");
+    const filter = search(t, Input.new(this.filter).flex_1().h(30).text_color(t.foreground), { on: this.filtering }).key_context("WtFilter");
     const list = v_flex().flex_1().min_h(0).relative()
       .child(v_virtual_list("wt-rows", rows.length, 40, (i) => rowKey(rows[i]),
         (range) => rows.slice(range.start, range.end).map((r, i) => this.rowView(r, range.start + i === this.cursor, t, ui)))
@@ -1661,173 +1321,14 @@ export default class Worktrees extends View {
     const listBody = rows.length ? list : v_flex().flex_1().min_h(0)
       .child(this.rows.length ? empty(t, "No branch matches.", ICON("search")) : this.rowsLoaded ? empty(t, "No branches yet.", ICON("git-branch")) : loading(t, "Reading the branches…"));
     // The search box sits in the card's bar as a row sits in the list: 6 px from the card's
-    // edges, 10 px inner padding, 8 px corners. 32 px high, so the bar stays 44 px like the preview's.
-    const left = card(t).flex_none().w(390).h_full()
+    // edges, 10 px inner padding, 8 px corners.
+    const graphFocus = this.graph.focused;
+    const left = card(t, !graphFocus).flex_none().w(390).h_full()
       .child(cardBar(t).px(6).child(filter.flex_1().h(32)))
       .child(v_flex().flex_1().min_h(0).p(6).child(listBody));
 
-    const r = this.current();
-    const sel = this.previewFiles();
-    const tabs = segments(t).children(PREVIEW_MODES.map((m, i) =>
-      segment(t, h_flex().id(`wt-mode-${m}`), i === this.preview)
-        .on_click((_e, cx) => this.setPreview(i, cx))
-        .child(m[0].toUpperCase() + m.slice(1))));
-    const code = this.preview === 0 ? this.graph.render(t) : this.filesView(r, sel, t, mono);
-    const preview = card(t).flex_1().min_w(0).h_full()
-      .child(cardBar(t)
-        .child(tabs)
-        .child(div().flex_1())
-        .child(div().text_size(10.5).text_color(t.dim)
-          .child(this.fetching ? "Fetching…" : this.fetched ? `Fetched ${new Date(this.fetched).toLocaleString()}` : "Fetch time unknown")))
-      .when(this.preview === DIFF && Boolean(r), (el) => el.child(cardBar(t)
-        .child(div().flex_none().text_size(12).text_color(t.muted).child(LABELS.diffbase))
-        .child(div().flex_1().min_w(0).max_w(320).child(this.choiceView("diffbase", this.dropdown === "diffbase", t)))))
-      .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6).child(code));
+    const preview = card(t, graphFocus).flex_1().min_w(0).h_full().py(6).child(this.graph.render(t));
     return h_flex().size_full().min_h(0).gap(12).child(left).child(preview);
-  }
-
-  // The Diff or Changes file list (see previewItems), or a spinner or a note.
-  filesView(r, sel, t, mono) {
-    const items = sel ? this.previewItems(sel) : [];
-    if (r && !sel) return v_flex().flex_1().items_center().justify_center().text_color(t.dim).child(svg(ICON("spinner")).size(18).spin(900));
-    if (!items.length) return v_flex().flex_1().items_center().justify_center().text_color(sel?.p.err ? t.blocked : t.dim).child(sel?.p.err || (r ? "Nothing to show." : ""));
-    // An open file: plain elements, so that its rows take the mouse (review comments).
-    if (items.some((it) => !["summary", "file"].includes(it.kind))) {
-      return v_flex().id("wt-preview-plain").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.plainScroll)
-        .font_family(mono).text_size(11.5)
-        .on_size_change((size, cx) => { this.plainRows = Math.max(1, Math.floor(size.height / 18) - 1); })
-        .on_mouse_up("left", (_e, cx) => this.endDrag(null, cx))
-        .children(items.map((it) => this.plainItemView(it, sel.p, t).flex_none()));
-    }
-    return div().flex_1().min_h(0).relative().font_family(mono).text_size(11.5)
-      .child(v_virtual_list("wt-preview", items.length, items.map((it) => it.size), (i) => items[i].key,
-        (range) => items.slice(range.start, range.end).map((it) => this.previewItemView(it, sel.p, t)))
-        .track_scroll(this.previewScroll).size_full()
-        .on_item_click((key, cx) => {
-          const [kind, i] = key.split(":");
-          if (kind !== "file") return;
-          this.previewHandle.focus();
-          this.toggleFile(Number(i), cx);
-        }))
-      .child(Scrollbar.vertical("wt-preview").absolute().inset_0());
-  }
-
-  // An item of an open file's list, with its own handlers (no virtual list here).
-  plainItemView(it, p, t) {
-    if (it.kind === "file") {
-      return this.previewItemView(it, p, t).id(`wt-file-${it.i}`).on_click((_e, cx) => {
-        this.previewHandle.focus();
-        this.toggleFile(it.i, cx);
-      });
-    }
-    if (it.kind === "comment") return this.commentView(it, t);
-    if (it.kind === "composer") return this.composerView(it, t);
-    if (it.kind !== "row" || it.row.gap) return this.previewItemView(it, p, t);
-    // A press anywhere on a line with a new side starts a comment. The move and release
-    // handlers only during a drag: a script call on every pointer move is slow.
-    const n = it.row.right?.n;
-    return this.previewItemView(it, p, t)
-      .when(n !== undefined, (el) => el.cursor_pointer().on_mouse_down("left", (e, cx) => this.startDrag(it, n, e, cx)))
-      .when(n !== undefined && Boolean(this.drag), (el) => el
-        .on_mouse_move((_e, cx) => this.dragTo(n, cx))
-        .on_mouse_up("left", (_e, cx) => this.endDrag(n, cx)));
-  }
-
-  // Under a comment's last line, on the new side: its lines, its text, edit and delete.
-  // An outdated comment (its lines changed) or a hidden one (in a gap) says so.
-  commentView(it, t) {
-    const { c } = it;
-    const lines = c.start === c.end ? `Line ${c.start}` : `Lines ${c.start}–${c.end}`;
-    const moved = it.at !== null && it.at !== undefined && it.at !== c.start ? ` · now ${it.at}` : "";
-    const where = it.where === "outdated" ? " · outdated: these lines changed" : it.where === "hidden" ? " · not shown in this diff" : "";
-    const box = v_flex().flex_1().min_w(0).m(6).p(10).gap(6).rounded(8).border(1)
-      .border_color(it.where === "outdated" ? alpha(t.ansi3, 0.6) : t.border).bg(t.raised)
-      .child(h_flex().gap(6).items_center().text_size(11).text_color(it.where === "outdated" ? t.ansi3 : t.dim)
-        .child(div().flex_1().min_w(0).truncate().child(`${lines}${moved}${where}`))
-        .child(iconButton(t, `wt-c-edit-${c.id}`, ICON("square-pen"), "Edit the comment", (_e, cx) => this.openComposer(c, null, cx)))
-        .child(iconButton(t, `wt-c-del-${c.id}`, ICON("x"), "Delete the comment", (_e, cx) => this.deleteComment(c.id, cx))))
-      .child(div().text_size(12.5).text_color(t.foreground).child(TextView.markdown(`wt-c-${c.id}`, c.body).selectable()));
-    return h_flex().w_full().when(!it.where, (el) => el.child(div().flex_1())).child(box);
-  }
-
-  // The open editor, below the last line it comments on.
-  composerView(it, t) {
-    const c = this.composer;
-    const lines = c.start === c.end ? `line ${c.start}` : `lines ${c.start}–${c.end}`;
-    const ui = this.ui(t);
-    const box = v_flex().flex_1().min_w(0).m(6).p(10).gap(8).rounded(8).border(1).border_color(t.accent).bg(t.background)
-      .child(div().text_size(11).text_color(t.dim).child(`${c.id ? "Edit the comment on" : "Comment on"} ${lines}`))
-      .child(div().key_context("WtComment").min_h(60).text_size(12.5)
-        .child(Textarea.new(this.commentBox).w_full().accessibility_label("Review comment").text_color(t.foreground)))
-      .child(h_flex().gap(8).justify_end()
-        .child(ui.button("c-suggest", "Suggest", "Ctrl S", () => this.suggest()))
-        .child(ui.button("c-cancel", "Cancel", "Esc", (cx) => { this.closeComposer(); cx.notify(); }))
-        .child(ui.button("c-save", c.id ? "Save" : "Comment", "Ctrl ↵", (cx) => this.saveComment(cx), "primary")));
-    return h_flex().w_full().when(!it.where, (el) => el.child(div().flex_1())).child(box);
-  }
-
-  previewItemView(it, p, t) {
-    const counts = (add, del) => h_flex().flex_none().gap(6)
-      .when(add > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${add}`)))
-      .when(del > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${del}`)));
-    if (it.kind === "summary") {
-      const n = p.files.length;
-      return h_flex().h(30).px(12).gap(8).items_center().text_color(t.muted)
-        .child(div().flex_1().truncate().child(`${n} ${n === 1 ? "file" : "files"} changed`))
-        .child(counts(it.add, it.del));
-    }
-    if (it.kind === "file") {
-      const { f } = it;
-      const tone = { A: t.ansi2, D: t.ansi1, R: t.ansi4, C: t.ansi4 }[f.status] ?? t.ansi3;
-      const cursor = it.i === this.fileCursor && this.previewHandle.is_focused();
-      const slash = f.path.lastIndexOf("/");
-      return h_flex().h(30).px(10).gap(8).items_center().cursor_pointer().border_t(1).border_color(t.border)
-        .bg(cursor ? t.selected : it.open ? alpha(t.foreground, 0.04) : t.background)
-        .hover((s) => s.bg(cursor ? t.selected : t.hover))
-        .child(svg(ICON(it.open ? "chevron-down" : "chevron-right")).size(13).flex_none().text_color(t.dim))
-        .child(div().flex_none().w(14).font_semibold().text_color(tone).child(f.status))
-        .child(h_flex().flex_1().min_w(0).overflow_hidden()
-          .when(f.path !== f.old, (el) => el.child(div().flex_none().text_color(t.dim).child(`${f.old} → `)))
-          .child(div().flex_none().text_color(t.muted).child(f.path.slice(0, slash + 1)))
-          .child(div().flex_none().text_color(t.foreground).child(f.path.slice(slash + 1))))
-        .when(it.count > 0, (el) => el.child(h_flex().flex_none().gap(4).px(6).h(18).items_center().rounded(4)
-          .bg(alpha(t.accent, 0.14)).text_color(t.accent).text_size(10.5).accessibility_label(`${it.count} review comments`)
-          .child(svg(ICON("square-pen")).size(11)).child(String(it.count))))
-        .child(f.add === null ? div().flex_none().text_color(t.dim).child("binary") : counts(f.add, f.del));
-    }
-    if (it.kind === "note") {
-      return h_flex().h(30).px(36).items_center().text_color(it.tone === "error" ? t.blocked : t.dim)
-        .child(div().truncate().child(it.text));
-    }
-    const { row } = it;
-    if (row.gap) {
-      return h_flex().h(18).px(12).items_center().justify_center().bg(alpha(t.foreground, 0.03)).text_color(t.dim)
-        .child(`⋯ ${row.gap} unchanged ${row.gap === 1 ? "line" : "lines"}`);
-    }
-    // One side of a CodeDiff row: line number, then the line with its changed characters.
-    // The new side of an open file starts with the review gutter: a "+" in the row's own
-    // text color, clear until the pointer is anywhere on the row (a native hover style on
-    // the row, which has an id), and a bar on lines that a comment covers. A press on it
-    // starts a comment (startDrag).
-    const side = (s, tone, border, gutter) => {
-      const el = h_flex().flex_1().min_w(0).h_full().overflow_hidden().when(border, (el) => el.border_l(1).border_color(t.border));
-      if (!s) return el.bg(alpha(t.foreground, 0.035));
-      return el.when(row.change, (el) => el.bg(alpha(tone, 0.1)))
-        .when(gutter, (el) => el
-          .child(div().id(`wt-plus-${it.key}`).flex_none().w(16).h_full().flex().items_center().justify_center().cursor_pointer()
-            .font_semibold().when(it.noted, (el) => el.border_l(2).border_color(t.accent))
-            .hover((st) => st.bg(t.accent).text_color(t.accent_foreground))
-            .child("+")))
-        .child(div().flex_none().w(gutter ? 32 : 42).pr(8).text_right().text_color(row.change ? tone : t.dim).child(String(s.n)))
-        .child(h_flex().flex_none().text_color(t.foreground).children(s.parts.map(([text, marked]) =>
-          div().flex_none().whitespace_nowrap().when(marked && row.change, (el) => el.bg(alpha(tone, 0.32))).child(text || " "))));
-    };
-    const gutter = Boolean(it.scope) && Boolean(row.right);
-    return h_flex().h(18).w_full()
-      .when(gutter, (el) => el.id(`wt-line-${it.key}`).text_color(alpha(t.accent, 0))
-        .when(it.picked, (el) => el.bg(alpha(t.accent, 0.2)))
-        .hover((st) => st.bg(alpha(t.accent, 0.1)).text_color(t.accent)))
-      .child(side(row.left, t.ansi1, false, false)).child(side(row.right, t.ansi2, true, gutter));
   }
 
   rowView(r, selected, t, ui) {
@@ -1858,12 +1359,7 @@ export default class Worktrees extends View {
     const value = this.choiceValue(f);
     const i = opts.findIndex((o) => o.value === value);
     const loading = this.agent === "opencode" && ["model", "effort"].includes(f) && !this.opencode;
-    const label = opts[i]?.label ?? (f === "diffbase" ? value.replace(/^refs\/remotes\//, "") || "Loading…"
-      : loading ? (this.opencodeError ? "Unavailable" : "Loading…") : "Default");
-    // Diff's own base (diffBase), tagged in its dropdown.
-    const current = f === "diffbase" ? this.current() : null;
-    const auto = current ? this.diffDefaults[rowKey(current)] : undefined;
-    const tag = (o) => div().flex_none().text_size(11).text_color(t.muted).child(o === auto ? "default" : "");
+    const label = opts[i]?.label ?? (loading ? (this.opencodeError ? "Unavailable" : "Loading…") : "Default");
     const rows = this.dropdown === f ? this.choiceRows(f) : [];
     const sizes = rows.map((o) => o.heading ? 24 : 32);
     const height = Math.max(32, Math.min(sizes.reduce((sum, h) => sum + h, 0), 256));
@@ -1885,7 +1381,6 @@ export default class Worktrees extends View {
       .when(f === "workspace", (el) => el.child(workspaceIcon(opts[i])))
       .when(editable || this.dropdown === f, (el) => el.child(Input.new(editable ? this.branch : this.choiceSearch).flex_1().min_w(0).h(28).accessibility_label(LABELS[f]).text_color(t.foreground)))
       .when(!editable && this.dropdown !== f, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(label)))
-      .when(Boolean(current) && this.dropdown !== f && value === auto, (el) => el.child(tag(value)))
       .when(editable && i >= 0, (el) => el.child(div().text_size(11).text_color(t.ansi3).child("exists")))
       .when(this.dropdown !== f && Boolean(opts[i]?.group), (el) => el.child(div().max_w(100).truncate().text_size(11).text_color(t.muted).child(opts[i].group)))
       .child(svg(ICON("chevron-down")).size(14).flex_none().text_color(t.muted));
@@ -1904,7 +1399,6 @@ export default class Worktrees extends View {
           .when(f === "agent", (el) => el.child(harnessIcon(o.value)))
           .when(f === "workspace", (el) => el.child(workspaceIcon(o)))
           .child(div().flex_1().truncate().child(o.label))
-          .when(Boolean(current) && o.value === auto, (el) => el.child(tag(o.value)))
           .when(o.value === value, (el) => el.child(svg(ICON("check")).size(14).text_color(t.accent)));
       })).on_item_click((value, cx) => { this.pickChoice(f, value, cx); cx.notify(); })
         .track_scroll(this.choiceScroll).w_full().h(height)));
@@ -2019,22 +1513,26 @@ export default class Worktrees extends View {
   commitView(t, ui) {
     const r = this.sel;
     const why = refusal(r, "commit");
-    const box = v_flex().flex_1().min_h(160).rounded(10).border(1).border_color(t.accent).bg(t.background)
+    const previewFocus = this.previewHandle.is_focused();
+    const box = v_flex().flex_1().min_h(160).rounded(10).border(1).border_color(t.input).bg(t.background)
       .child(div().key_context("WtPrompt").flex_1().min_h(0).px(16).py(14)
         .child(Textarea.new(this.commitMsg).size_full().accessibility_label("Commit message").text_color(t.foreground)))
       .child(h_flex().flex_none().p(10).justify_end().child(this.aiButton(t, ui)));
     if (why) return v_flex().size_full().max_w(900).mx_auto().gap(12)
       .child(this.rowCard(t, ui, r))
       .child(this.note(t, [why, t.blocked]));
-    // The commit's content: the same list as the Changes tab, beside the message.
-    const sel = this.previewFiles();
-    const files = card(t).flex_1().min_w(0).h_full()
-      .child(cardBar(t)
-        .child(div().flex_1().font_medium().text_size(12.5).child("Changes to commit"))
-        .when(this.previewHandle.is_focused(), (el) => el.child(div().text_size(11).text_color(t.dim).child("j/k move · ↵ open · Tab message"))))
+    const lines = this.summary;
+    const files = card(t, previewFocus).flex_1().min_w(0).h_full()
+      .on_mouse_down("left", (_e, cx) => { this.previewHandle.focus(); cx.notify(); })
+      .child(cardBar(t).child(div().flex_1().font_medium().text_size(12.5).child("Changes to commit")))
       .child(v_flex().flex_1().min_h(0).track_focus(this.previewHandle).py(6)
-        .child(this.filesView(r, sel, t, settings().font_family ?? "JetBrains Mono")));
-    const left = card(t).flex_none().w(420).h_full().gap(12).p(10)
+        .child(v_virtual_list("wt-preview", lines.length, 24, String, (range) =>
+          lines.slice(range.start, range.end).map((line, i) => div().h(24).px(12).truncate()
+            .font_family(settings().font_family).text_size(12)
+            .when(this.previewHandle.is_focused() && range.start + i === this.fileCursor, (el) => el.bg(t.selected))
+            .child(line || "Nothing to commit.")))
+          .track_scroll(this.previewScroll).size_full()));
+    const left = card(t, !previewFocus).flex_none().w(420).h_full().gap(12).p(10)
       .child(this.rowCard(t, ui, r))
       .child(box)
       .when(this.out.length > 0, (el) => el.child(div().flex_none().h(140).child(this.outView(t))));

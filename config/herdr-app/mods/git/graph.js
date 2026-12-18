@@ -191,6 +191,8 @@ export class Graph {
     cx.notify();
   }
 
+  get focused() { return this.handle.is_focused() || this.detailsHandle.is_focused(); }
+
   key(key, cx) {
     if (this.detailsHandle.is_focused() && this.details) {
       const end = this.detailLines().length - 1;
@@ -339,8 +341,8 @@ export class Graph {
   detailsView(t, action) {
     const d = this.details;
     const lines = this.detailLines();
-    return v_flex().flex_none().h(220).border_t(1).border_color(t.border).track_focus(this.detailsHandle)
-      .on_mouse_down("left", () => this.detailsHandle.focus())
+    return v_flex().flex_none().h(220).border_t(1).border_color(this.detailsHandle.is_focused() ? t.accent : t.border).track_focus(this.detailsHandle)
+      .on_mouse_down("left", (_e, cx) => { this.detailsHandle.focus(); cx.notify(); })
       .child(h_flex().flex_none().h(30).px(10).gap(8).items_center().text_size(11).text_color(t.muted)
         .child(div().flex_1().truncate().child(`${d.author} · ${d.date}`))
         .child(action("wt-details-close", "Close details", (cx) => { this.details = null; this.handle.focus(); cx.notify(); })))

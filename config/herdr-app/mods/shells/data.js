@@ -6,6 +6,7 @@
 
 import { closeOverlay, exec, hc, home, openOverlay, panes, run, setShared, shared, spaces, terminals } from "herdr";
 import { modelOf } from "./children.js";
+import { terminalCard } from "./ui.js";
 
 export const MOD = "shells";
 // `opencode --session` terminals started to show an OpenCode sub-agent.
@@ -111,18 +112,13 @@ export const selected = () => shells().find((s) => s.key === shared("shells.sele
 
 // Header, list, the shell's bar and footer are copies of this mod (props.part); the shell
 // itself is a terminal block, so it takes the keyboard and the mouse as in a pane.
-export function dialogLayout(terminal) {
+export function dialogLayout(terminal, typing) {
   const part = (name, size) => ({ type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: MOD, props: { part: name } } });
-  // Each column is a card (as ui.js card()), with its 44 px bar: the list draws its own (the filter).
-  const card = { type: "column", radius: 10, border: { width: 1, color: "border" }, background: "background" };
   return { type: "column", background: "popover", children: [
     part("header", 60),
     { type: "row", padding: [16, 20], gap: 12, children: [
-      { ...card, size: { px: 390 }, min: 250, children: [part("list")] },
-      { ...card, children: [
-        part("bar", 44),
-        terminal ? { id: "shells-shell", type: "block", padding: [6, 10], content: { terminal } } : part("output"),
-      ] },
+      { type: "block", min: 250, size: { px: 390 }, content: { mod: MOD, props: { part: "list", typing } } },
+      terminal ? terminalCard(terminal, true) : part("output"),
     ] },
     part("footer", 52),
   ] };
@@ -169,7 +165,7 @@ export function tidyViewers() {
 // a new dialog takes the open one's place. It never waits: a sub-agent whose viewer is still
 // starting shows "Starting…", and the list puts the viewer in once Herdr lists it.
 // `ended`: show that shell's output, not the terminal.
-export function openShells(key = shared("shells.selected"), { ended = null } = {}) {
+export function openShells(key = shared("shells.selected"), { ended = null, typing = false } = {}) {
   const list = shells();
   const s = list.find((x) => x.key === key) ?? list.find((x) => x.place?.tab === where()?.tab) ?? list[0] ?? null;
   setShared("shells.selected", s?.key ?? null);
@@ -178,8 +174,9 @@ export function openShells(key = shared("shells.selected"), { ended = null } = {
   const terminal = ended ? null : terminalOf(s);
   const old = shared("shells.overlay");
   setShared("shells.shown", terminal);
-  setShared("shells.overlay", openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.8, layout: dialogLayout(terminal) }));
+  // Closing a dialog restores the previous focus. Do it before the terminal gets the keyboard.
   if (old) closeOverlay(old);
+  setShared("shells.overlay", openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.8, layout: dialogLayout(terminal, typing && !!terminal) }));
   tidyViewers();
 }
 
