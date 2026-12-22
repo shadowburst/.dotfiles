@@ -1,10 +1,6 @@
 -- Keep previous clipboard if pasting in visual
-Snacks.keymap.set("x", "p", '"_dP')
+Snacks.keymap.set("x", "p", "P")
 Snacks.keymap.set("s", "p", "p")
-
--- Center screen on search
-Snacks.keymap.set("n", "n", "nzzzv")
-Snacks.keymap.set("n", "N", "Nzzzv")
 
 -- https://github.com/mhinz/vim-galore#saner-behavior-of-n-and-n
 Snacks.keymap.set("n", "n", "'Nn'[v:searchforward].'zv'", { expr = true, desc = "Next Search Result" })
@@ -31,13 +27,8 @@ Snacks.keymap.set("n", "<leader>bb", "<cmd>e #<cr>", { desc = "Switch to other b
 Snacks.keymap.set("n", "<leader>xq", "<cmd>copen<cr>", { desc = "Quickfix list" })
 
 Snacks.keymap.set("n", "<leader>vr", "<cmd>restart<cr>", { desc = "Restart Neovim" })
-Snacks.keymap.set("n", "<leader>vu", vim.pack.update, { desc = "Update plugins" })
-Snacks.keymap.set(
-  "n",
-  "<leader>vx",
-  function() vim.pack.update(nil, { target = "lockfile" }) end,
-  { desc = "Reset plugins" }
-)
+Snacks.keymap.set("n", "<leader>vu", "<cmd>packupdate<cr>", { desc = "Update plugins" })
+Snacks.keymap.set("n", "<leader>vx", "<cmd>packupdate ++lockfile<cr>", { desc = "Reset plugins" })
 
 Snacks.keymap.set("n", "<C-h>", "<C-w>h", { desc = "Move to left window" })
 Snacks.keymap.set("n", "<C-j>", "<C-w>j", { desc = "Move to lower window" })

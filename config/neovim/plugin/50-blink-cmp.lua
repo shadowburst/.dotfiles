@@ -15,7 +15,7 @@ require("blink.cmp").setup({
       ["<c-n>"] = { "show_and_insert", "select_next", "fallback" },
       ["<esc>"] = {
         "hide",
-        function() vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<c-c>", true, true, true), "n", true) end,
+        function() vim.api.nvim_feedkeys(vim.keycode("<c-c>"), "n", true) end,
       },
     },
     completion = {
@@ -69,15 +69,12 @@ require("blink.cmp").setup({
           },
         },
       },
-      border = vim.g.border,
     },
     documentation = {
       auto_show = true,
-      window = { border = vim.g.border },
     },
   },
   signature = {
     enabled = true,
-    window = { border = vim.g.border },
   },
 })

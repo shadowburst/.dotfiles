@@ -4,7 +4,7 @@ vim.pack.add({
 
 require("grapple").setup({
   scope = "git_branch",
-  win_opts = { border = vim.g.border },
+  win_opts = { border = vim.o.winborder },
 })
 
 vim.keymap.set("n", "<leader>m", "<cmd>Grapple toggle_tags<cr>", { desc = "Grapple tags window" })

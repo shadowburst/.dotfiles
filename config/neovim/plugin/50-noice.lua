@@ -21,7 +21,7 @@ require("noice").setup({
   views = {
     hover = {
       border = {
-        style = vim.g.border,
+        style = vim.o.winborder,
         padding = { 0, 1 },
       },
       position = {

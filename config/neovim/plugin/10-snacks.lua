@@ -85,7 +85,7 @@ require("snacks").setup({
       default = {
         layout = {
           fullscreen = true,
-          border = vim.g.border,
+          border = vim.o.winborder,
           box = "vertical",
           { win = "preview" },
           {

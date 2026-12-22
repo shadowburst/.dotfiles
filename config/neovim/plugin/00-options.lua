@@ -1,10 +1,6 @@
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
--- Custom global variables
-vim.g.border = "rounded"
-
-vim.opt.autoread = true -- Enable auto read
 vim.opt.autowrite = true -- Enable auto write
 vim.opt.breakindent = true
 vim.opt.clipboard = "unnamedplus" -- Sync with system clipboard
@@ -15,7 +11,6 @@ vim.opt.cmdheight = 0
 vim.opt.cursorline = true -- Enable highlighting of the current line
 vim.opt.expandtab = true -- Use spaces instead of tabs
 vim.opt.fileencoding = "utf-8"
-vim.opt.foldenable = true
 vim.opt.foldlevel = 99
 vim.opt.foldlevelstart = 99
 vim.opt.foldtext = ""
@@ -23,7 +18,6 @@ vim.opt.formatoptions = "jcroqlnt" -- tcqj
 vim.opt.grepformat = "%f:%l:%c:%m"
 vim.opt.grepprg = "rg --vimgrep"
 vim.opt.ignorecase = true -- Ignore case
-vim.opt.inccommand = "nosplit" -- preview incremental substitute
 vim.opt.laststatus = 3 -- global statusline
 vim.opt.mouse = "" -- Enable mouse mode
 vim.opt.number = true -- Print line number
@@ -43,7 +37,6 @@ vim.opt.signcolumn = "yes" -- Always show the signcolumn, otherwise it would shi
 vim.opt.smartcase = true -- Don't ignore case with capitals
 vim.opt.smartindent = true -- Insert indents automatically
 vim.opt.smoothscroll = true
-vim.opt.spelllang = "en"
 vim.opt.splitbelow = true -- Put new windows below current
 vim.opt.splitkeep = "screen"
 vim.opt.splitright = true -- Put new windows right of current
@@ -57,6 +50,7 @@ vim.opt.undolevels = 10000
 vim.opt.updatetime = 200 -- Save swap file and trigger CursorHold
 vim.opt.virtualedit = "block" -- Allow cursor to move where there is no text in visual block mode
 vim.opt.wildmode = "longest:full,full" -- Command-line completion mode
+vim.opt.winborder = "rounded"
 vim.opt.winminwidth = 5 -- Minimum window width
 vim.opt.wrap = false -- Disable line wrap
 vim.opt.whichwrap = "<,>,[,],h,l"

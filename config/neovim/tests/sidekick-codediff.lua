@@ -81,13 +81,11 @@ assert(
   "a charwise range must survive, got " .. Text.to_string(Config.cli.context.position(ctx))
 )
 
--- 5. only rewrite what parses: a URL we cannot read falls through to sidekick
--- and gets whatever its own relpath pass makes of the name, rather than a path
--- we made up.
+-- 5. an unparseable URL falls through to Sidekick and keeps its original name.
 local broken = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_name(broken, "codediff:///nowhere///")
 vim.api.nvim_win_set_buf(0, broken)
-local raw = vim.fs.normalize(vim.api.nvim_buf_get_name(broken))
+local raw = vim.api.nvim_buf_get_name(broken)
 assert(render("{file}") == "@" .. raw, "an unparseable URL must be left alone, got " .. render("{file}"))
 
 print("sidekick-codediff: all assertions passed")

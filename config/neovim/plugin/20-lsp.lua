@@ -29,7 +29,10 @@ local servers = {
   nixd = {},
   phpantom_lsp = {},
   tailwindcss = {
-    filetypes_exclude = { "markdown", "php" },
+    filetypes = vim.tbl_filter(
+      function(ft) return ft ~= "markdown" and ft ~= "php" end,
+      vim.lsp.config.tailwindcss.filetypes
+    ),
   },
   vtsls = {
     filetypes = {

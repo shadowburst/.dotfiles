@@ -49,10 +49,6 @@ treesitter.install({
   "yaml",
 })
 
-vim.filetype.add({
-  pattern = { ["%.env%.[%w_.-]+"] = "dosini" },
-})
-
 vim.api.nvim_create_autocmd("FileType", {
   group = vim.api.nvim_create_augroup("treesitter.setup", {}),
   callback = function(ev)

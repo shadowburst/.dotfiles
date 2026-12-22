@@ -1,6 +1,5 @@
 vim.diagnostic.config({
   virtual_text = true,
-  float = { border = vim.g.border },
   signs = {
     text = {
       [vim.diagnostic.severity.ERROR] = " ",
