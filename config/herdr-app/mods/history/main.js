@@ -1,5 +1,4 @@
-// History: the newest agent sessions on this computer (OpenCode, Claude Code, Codex), read
-// from each agent's own storage by sessions.py, to open one again. One that a terminal shows
+// History: the newest local Atuin threads (OpenCode, Claude Code, Codex). One that a terminal shows
 // now has a dot, and opening it goes to that terminal; any other opens in a new tab of the
 // space that shows its folder, else in a new space.
 // A dialog. Key command: "mod.open:history" (toggles). Type to filter, ↑/↓ (or Ctrl+J/K, Ctrl+N/P) and Enter to open,
@@ -10,8 +9,8 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Popup, ScrollHandle } from "gpui-base";
-import { agents, appHome, closeOverlay, exec, focused, home, panes, props, run, setShared, shared, spaces, theme } from "herdr";
-import { ICON, alpha, button, empty, footer, header, iconButton, kbd, keyList, loading, refreshIcon, search } from "./ui.js";
+import { agents, appHome, checking, closeOverlay, exec, focused, home, panes, props, run, setShared, shared, spaces, theme } from "herdr";
+import { ICON, alpha, empty, footer, header, iconButton, kbd, keyList, loading, refreshIcon, search } from "./ui.js";
 
 const LIMIT = 200; // the scope filters these, so read more than one screen
 const HIDDEN = "history.hidden"; // shared: the session ids hidden with ctrl+d or ×, newest last
@@ -55,7 +54,7 @@ const short = (folder) => (folder ?? "").replace(home(), "~");
 const base = (folder) => (folder ?? "").split("/").filter(Boolean).pop() ?? "";
 const repoName = (repo) => base(repo).replace(/\.git$/, "");
 
-// A scope: "all", "repo:<main checkout>" or "tree:<worktree>" (sessions.py gives each session both).
+// A scope: "all", "repo:<main checkout>" or "tree:<worktree>".
 function inScope(s, scope) {
   if (!scope || scope === "all") return true;
   return scope.startsWith("repo:") ? s.repo === scope.slice(5) : s.tree === scope.slice(5);
@@ -73,9 +72,25 @@ function callerFolder() {
 
 // The command that continues a session, in its own folder.
 function argv(s) {
-  if (s.agent === "claude") return ["claude", "--resume", s.id];
+  // Codex needs a separate daemon-free process for each Herdr terminal.
   if (s.agent === "codex") return ["codex", "--no-daemon", "-c", `projects={${JSON.stringify(s.folder)}={trust_level="trusted"}}`, "resume", s.id];
-  return ["opencode", "--session", s.id];
+  return ["atuin", "resume", s.atuin_id];
+}
+
+function sessionRows(sessions, live) {
+  const addresses = new Map(live.flatMap((t) => t.ids.map((id) => [id, t.address])));
+  const rows = sessions.map((s) => ({ ...s, updated: Date.parse(s.updated), live: addresses.get(s.id) }))
+    .filter((s) => Number.isFinite(s.updated));
+  // Idle OpenCode terminals can report only a truncated title. Prefer the same folder.
+  for (const t of live) {
+    if (t.ids.length || !t.title?.startsWith("OC | ")) continue;
+    const title = t.title.slice(5).replace(/…+$/, "").trim();
+    if (!title) continue;
+    const matches = rows.filter((s) => s.agent === "opencode" && !s.live && s.title.startsWith(title));
+    const match = matches.find((s) => s.folder === t.folder) ?? matches[0];
+    if (match) match.live = t.address;
+  }
+  return rows;
 }
 
 // A local space whose terminals are in the folder (or under it), else the space's own folder.
@@ -90,7 +105,7 @@ function spaceOf(folder) {
 
 export default class History extends View {
   init(_props, cx) {
-    this.sessions = null; // from sessions.py; null while the first read runs
+    this.sessions = null; // null while the first read runs
     this.error = "";
     this.loading = false;
     this.filter = "";
@@ -98,7 +113,7 @@ export default class History extends View {
     this.hover = null;
     this.now = Date.now();
     this.folder = callerFolder();
-    this.here = null; // {repo, tree, branch} of this.folder, from sessions.py
+    this.here = null; // {repo, tree, branch} of this.folder
     this.scope = null; // set on the first read: the caller's worktree
     this.scopesOpen = false;
     this.scopeAt = 0;
@@ -132,6 +147,7 @@ export default class History extends View {
       ...["ctrl-j", "ctrl-n"].map((keystroke) => ({ keystroke, action: "history_down", context })),
       ...["ctrl-k", "ctrl-p"].map((keystroke) => ({ keystroke, action: "history_up", context })),
     ]));
+    if (checking()) return;
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.refresh(cx);
@@ -143,10 +159,10 @@ export default class History extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python3", ["-I", `${appHome()}/mods/history/sessions.py`, String(LIMIT), this.folder, ...(shared(HIDDEN) ?? [])], { timeout: 30_000 });
-        if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").at(-1) || `sessions.py exited ${r.code}`);
-        const { here, sessions } = JSON.parse(r.stdout);
-        this.sessions = sessions;
+        const r = await exec("bash", [`${appHome()}/mods/history/sessions.sh`, String(LIMIT), this.folder, ...(shared(HIDDEN) ?? [])], { timeout: 30_000 });
+        if (r.code !== 0) throw new Error(r.stderr.trim().split("\n")[0] || `sessions.sh exited ${r.code}`);
+        const { here, sessions, live } = JSON.parse(r.stdout);
+        this.sessions = sessionRows(sessions, live);
         this.here = here;
         this.scope ??= this.levels()[0];
         this.error = "";
@@ -275,8 +291,8 @@ export default class History extends View {
   scopeView(t) {
     const options = this.scopes();
     const current = options.find((o) => o.key === this.scope) ?? options[0];
-    const trigger = h_flex().id("history-scope").flex_none().max_w(320).h(26).px(8).gap(6).items_center().rounded(5)
-      .cursor_pointer().bg(this.scopesOpen ? t.selected : alpha(t.foreground, 0.06)).hover((s) => s.bg(t.hover))
+    const trigger = h_flex().id("history-scope").flex_none().max_w(320).h(26).px(8).gap(6).items_center().rounded(7).border(1)
+      .border_color(this.scopesOpen ? t.accent : t.border).bg(t.background).cursor_pointer().hover((s) => s.border_color(t.accent))
       .role("button").accessibility_label(`Scope: ${current.title}`)
       .tooltip(`Scope: ${current.tip ?? current.title} (Tab, Alt+↓)`)
       .on_hover((hovered) => { this.scopeOver = hovered; })
@@ -284,12 +300,10 @@ export default class History extends View {
       .child(svg(ICON(current.icon)).size(13).flex_none().text_color(this.scope === "all" ? t.dim : t.accent))
       .child(div().min_w(0).truncate().text_size(12).text_color(t.foreground).child(current.title))
       .child(svg(ICON("chevron-down")).size(13).flex_none().text_color(t.muted));
-    const list = v_flex().id("history-scopes").w(380).max_h(360).mt(6).p(4).rounded(8).overflow_y_scrollbar()
-      .track_scroll(this.scopeScroll).bg(t.popover).border(1).border_color(t.accent).shadow_lg()
-      .role("list_box").accessibility_label("Scopes")
-      .on_mouse_down_out((_e, cx) => { if (!this.scopeOver) this.showScopes(false, cx); })
+    // Scroll only the rows; a scrolling popup clips its own bottom border.
+    const rows = v_flex().id("history-scope-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scopeScroll)
       .children(options.map((o, i) => h_flex().id(`scope-${i}`).flex_none().h(30).pl(o.nested ? 28 : 8).pr(8).gap(8).items_center()
-        .rounded(5).cursor_pointer().role("list_box_option").aria_selected(o.key === this.scope)
+        .rounded(4).cursor_pointer().role("list_box_option").aria_selected(o.key === this.scope)
         .accessibility_label(`${o.title}; ${o.count} sessions`)
         .when(i === this.scopeAt, (el) => el.bg(t.selected).aria_active_descendant())
         .when(i !== this.scopeAt, (el) => el.hover((s) => s.bg(t.hover)))
@@ -300,6 +314,10 @@ export default class History extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(o.hint))
         .when(o.key === this.scope, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.accent)))
         .child(div().flex_none().min_w(20).text_right().text_size(11).text_color(t.dim).child(String(o.count)))));
+    const list = v_flex().id("history-scopes").w(380).h(Math.min(options.length * 30, 240) + 10).mt(4).p(4).rounded(8)
+      .bg(t.popover).border(1).border_color(t.border).shadow_lg().role("list_box").accessibility_label("Scopes")
+      .on_mouse_down_out((_e, cx) => { if (!this.scopeOver) this.showScopes(false, cx); })
+      .child(rows);
     return Popup.new("history-scope-popup", trigger).anchor("top_right").when(this.scopesOpen, (el) => el.content(list));
   }
 
@@ -350,7 +368,7 @@ export default class History extends View {
     const scope = this.scopes().find((o) => o.key === this.scope)?.title ?? "this folder";
     const none = this.error && !this.sessions ? empty(t, this.error, ICON("x"), { error: true })
       : !this.sessions ? loading(t, "Reading sessions…")
-        : !this.sessions.length ? empty(t, "No sessions yet.", ICON("clock"))
+        : !this.sessions.length ? empty(t, "No local sessions. Run atuin threads import to add older sessions.", ICON("clock"))
           : this.scope && this.scope !== "all" && !this.filter.trim()
             ? empty(t, h_flex().gap(6).items_center().child(`No session in ${scope}.`).child(kbd(t, "Tab")).child("widens the scope"), ICON("folder"))
             : empty(t, "No session matches.", ICON("search"));
@@ -390,7 +408,7 @@ export default class History extends View {
       })
       .on_action("history_help", (_e, cx) => this.showHelp(!this.help, cx))
       .child(header(t, { id: "history", icon: ICON("clock"), title: this.help ? "Keys" : "History",
-        subtitle: "Recent agent sessions on this computer", close: () => this.close(),
+        subtitle: "Atuin Threads on this computer", close: () => this.close(),
         actions: [iconButton(t, "history-refresh", refreshIcon(this.loading), "Read again (Ctrl+R)", (_e, cx) => this.refresh(cx))] }))
       .child(this.help
         ? v_flex().flex_1().min_h(0).px(20).py(16).child(keyList(t, "history-keys", HELP, this.scopesOpen ? "scope" : "list"))
@@ -400,13 +418,8 @@ export default class History extends View {
             ? v_flex().id("history-list").flex_1().min_h(0).pb(12).overflow_y_scrollbar().track_scroll(this.scroll)
               .role("list_box").accessibility_label("Agent sessions").children(items)
             : none))
-      .child(footer(t, { id: "history",
+      .child(footer(t, {
         status: this.error || (this.loading && this.sessions ? "Reading sessions…" : this.sessions ? `${rows.length} ${rows.length === 1 ? "session" : "sessions"}` : ""),
-        busy: this.loading, error: Boolean(this.error),
-        actions: this.help || !rows.length ? [] : [
-          button(t, "history-hide", "Hide", () => this.hide(rows[this.at]), { key: "Ctrl D" }),
-          button(t, "history-open", "Open", () => this.open(rows[this.at]), { kind: "primary", key: "↵" }),
-        ],
-        help: { open: this.help, toggle: (cx) => this.showHelp(!this.help, cx), key: "Ctrl /" } }));
+        busy: this.loading, error: Boolean(this.error) }));
   }
 }

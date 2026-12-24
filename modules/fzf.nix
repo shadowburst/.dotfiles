@@ -4,6 +4,7 @@ _: {
     {
       programs.fzf = {
         enable = true;
+        historyWidget.command = ""; # Atuin owns Ctrl+R.
         defaultOptions = [
           "--prompt=' '"
           "--pointer=''"
