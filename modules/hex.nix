@@ -23,6 +23,7 @@ in
 
         # Only these keys are reapplied; all other GUI settings remain mutable.
         settings = {
+          transcription_device = "gpu";
           shortcut_mode = "toggle";
           cancel_hotkey = "super+shift+i";
         };
