@@ -4,6 +4,7 @@ vim.pack.add({
 
 require("which-key").setup({
   preset = "helix",
+  disable = { ft = { "gitcommit" } },
   icons = {
     mappings = true,
     rules = {
